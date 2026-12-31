@@ -15,18 +15,22 @@ const geo = {
 const materials = new Map();
 export function mat(color, lit = true, tex = null) {
   const key = color + lit + (tex ? tex.uuid : "");
-  if (!materials.has(key))
+  if (!materials.has(key)) {
+    const isGold = color === "#c59d65" || color === "#c9a16d";
     materials.set(
       key,
       lit
         ? new T.MeshStandardMaterial({
             color,
             map: tex,
-            roughness: tex ? 0.82 : 0.77,
-            flatShading: !tex,
+            roughness: isGold ? 0.24 : tex ? 0.66 : 0.78,
+            metalness: isGold ? 0.78 : tex ? 0.07 : 0.04,
+            envMapIntensity: isGold ? 1.25 : tex ? 0.85 : 0.65,
+            flatShading: !tex && !isGold,
           })
-        : new T.MeshBasicMaterial({ color }),
+        : new T.MeshBasicMaterial({ color, toneMapped: false }),
     );
+  }
   return materials.get(key);
 }
 function batches(group) {

@@ -6,6 +6,11 @@ import { aestheticLift } from "./lift.js";
 import { normalizeAlbum } from "../shared/houses.js";
 import { makeCouple } from "./characters.js";
 import { postcard } from "./postcards.js";
+import {
+  createNightEnvironment,
+  createLightShaft,
+  createPostPipeline,
+} from "./lighting.js";
 export const defaults = {
   date: "2027-01-01",
   message: "Happy New Year",
@@ -58,8 +63,15 @@ export function world(canvas, hooks) {
   renderer.shadowMap.enabled = !lowEnd;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
-  scene.fog = new T.FogExp2("#2c405c", 0.0175);
+  renderer.toneMappingExposure = 1.02;
+  scene.fog = new T.FogExp2("#16253b", 0.0175);
+  try {
+    const envRT = createNightEnvironment(renderer);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.68;
+  } catch (err) {
+    console.warn("Night environment map skipped:", err);
+  }
   const camera = new T.PerspectiveCamera(52, 1, 0.08, 195);
   const sky = new T.Mesh(
     new T.SphereGeometry(145, 32, 18),
@@ -74,8 +86,8 @@ export function world(canvas, hooks) {
     }),
   );
   scene.add(sky);
-  scene.add(new T.HemisphereLight(0xc4d6ff, 0x726e8c, 1.44));
-  const moonLight = new T.DirectionalLight(0xffddb7, 1.99);
+  scene.add(new T.HemisphereLight(0x9bb8eb, 0x3b354a, 0.96));
+  const moonLight = new T.DirectionalLight(0xb8d4ff, 1.88);
   moonLight.position.set(-10, 14, 8);
   moonLight.castShadow = !lowEnd;
   const smSize = portrait() ? 512 : 1024;
@@ -86,9 +98,19 @@ export function world(canvas, hooks) {
   moonLight.shadow.camera.bottom = -20;
   moonLight.shadow.camera.near = 1;
   moonLight.shadow.camera.far = 55;
-  moonLight.shadow.bias = -0.0005;
+  moonLight.shadow.bias = -0.0004;
+  moonLight.shadow.normalBias = 0.02;
+  moonLight.shadow.radius = 2.5;
   scene.add(moonLight);
   scene.add(moonLight.target);
+
+  // Dynamic warm golden lantern pools + volumetric-style shafts tracking the nearest road lanterns
+  const lanternLightA = new T.PointLight("#ffbe73", 8.5, 14, 1.65);
+  const lanternLightB = new T.PointLight("#ffbe73", 8.5, 14, 1.65);
+  scene.add(lanternLightA, lanternLightB);
+  const lanternShaftA = createLightShaft("#ffd899", 1.7, 0.72, 0.11);
+  const lanternShaftB = createLightShaft("#ffd899", 1.7, 0.72, 0.11);
+  scene.add(lanternShaftA.mesh, lanternShaftB.mesh);
   const samples = Array.from({ length: 6 }, (_, i) => postcard(i)),
     land = landscape(scene, samples),
     couple = makeCouple();
@@ -307,14 +329,20 @@ export function world(canvas, hooks) {
       hooks.stage(state, info);
     }
   }
+  let post = null;
+  try {
+    post = createPostPipeline(renderer, scene, camera);
+  } catch (err) {
+    console.warn("Selective bloom unavailable, using direct render:", err);
+  }
   function resize() {
-    renderer.setPixelRatio(
-      Math.min(devicePixelRatio, dprCap, portrait() ? 1.25 : 1.5),
-    );
+    const pr = Math.min(devicePixelRatio, dprCap, portrait() ? 1.25 : 1.5);
+    renderer.setPixelRatio(pr);
     renderer.setSize(innerWidth, innerHeight, false);
     camera.aspect = innerWidth / innerHeight;
     camera.fov = portrait() ? 61 : 49;
     camera.updateProjectionMatrix();
+    post?.resize(innerWidth, innerHeight, pr);
   }
   resize();
   window.addEventListener("resize", resize);
@@ -897,7 +925,21 @@ export function world(canvas, hooks) {
         fw.attr.needsUpdate = true;
       }
     }
-    renderer.render(scene, camera);
+    const onRoad = state !== "memories" && state !== "lift";
+    lanternLightA.visible = lanternLightB.visible = onRoad;
+    lanternShaftA.mesh.visible = lanternShaftB.mesh.visible = onRoad && !reduced;
+    if (onRoad) {
+      const ls = Math.round((s - 2) / 6) * 6 + 2;
+      const lxA = roadX(ls) - 2.5,
+        lxB = roadX(ls) + 2.5;
+      lanternLightA.position.set(lxA, 1.35, -ls);
+      lanternLightB.position.set(lxB, 1.35, -ls);
+      lanternShaftA.mesh.position.set(lxA, 1.28, -ls);
+      lanternShaftB.mesh.position.set(lxB, 1.28, -ls);
+    }
+    const useBloom = Boolean(post && !lowEnd && !reducedFx && !reduced);
+    if (post) post.render(useBloom);
+    else renderer.render(scene, camera);
   }
   setContent(defaults);
   requestAnimationFrame(frame);

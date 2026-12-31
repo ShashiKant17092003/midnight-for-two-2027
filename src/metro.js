@@ -1,6 +1,7 @@
 import * as T from "three";
 import { roadX } from "./landscape.js";
 import { marbleTex, metroSignTex, neonSignTex } from "./textures.js";
+import { createLightShaft } from "./lighting.js";
 
 export function kanpurMetro(scene) {
   const root = new T.Group();
@@ -154,6 +155,10 @@ export function kanpurMetro(scene) {
   proposalSpot.add(propSpotLight);
   proposalSpot.add(propSpotLight.target);
 
+  const propShaft = createLightShaft("#ffd899", 4.4, 1.55, 0);
+  propShaft.mesh.position.set(0, 4.45, 0);
+  proposalSpot.add(propShaft.mesh);
+
   // Subtle floating halo light behind the couple (doesn't block the ring box in his hand)
   const propRing = new T.Group();
   propRing.visible = false;
@@ -261,6 +266,8 @@ export function kanpurMetro(scene) {
       targetSpot,
       1 - Math.exp(-dt * 3),
     );
+    propShaft.setOpacity((propSpotLight.intensity / 26) * 0.14);
+    propShaft.mesh.visible = propSpotLight.intensity > 0.3;
     metroLight.intensity = T.MathUtils.lerp(
       metroLight.intensity,
       proposing ? 8 : 14,
