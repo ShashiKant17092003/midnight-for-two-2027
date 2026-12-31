@@ -1,0 +1,19 @@
+{
+  "name": "midnight-for-two",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "admin:setup": "node scripts/admin-setup.mjs"
+  },
+  "dependencies": {
+    "@vercel/blob": "3.0.1",
+    "three": "0.183.2"
+  },
+  "devDependencies": {
+    "vite": "7.3.1"
+  }
+}
