@@ -18,12 +18,43 @@ export function world(canvas, hooks) {
     lowEnd =
       (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
       (navigator.deviceMemory && navigator.deviceMemory <= 4);
-  const renderer = new T.WebGLRenderer({
+  let renderer;
+  const attempts = [
+    {
       canvas,
       antialias: !lowEnd,
       powerPreference: "high-performance",
-    }),
-    scene = new T.Scene();
+    },
+    {
+      canvas,
+      antialias: false,
+      powerPreference: "default",
+      failIfMajorPerformanceCaveat: false,
+    },
+  ];
+  let webglError = null;
+  for (const opts of attempts) {
+    try {
+      renderer = new T.WebGLRenderer(opts);
+      break;
+    } catch (err) {
+      webglError = err;
+    }
+  }
+  if (!renderer) {
+    throw webglError || new Error("WebGL 2 context could not be initialized.");
+  }
+  const scene = new T.Scene();
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    paused = true;
+    hooks.contextLost?.();
+  });
+  canvas.addEventListener("webglcontextrestored", () => {
+    paused = false;
+    last = performance.now();
+    hooks.contextRestored?.();
+  });
   renderer.shadowMap.enabled = !lowEnd;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -192,6 +223,8 @@ export function world(canvas, hooks) {
     dprCap = portrait() ? (lowEnd ? 1.0 : 1.25) : lowEnd ? 1.25 : 1.5,
     slow = 0,
     reducedFx = lowEnd,
+    fpsAvg = 60,
+    frameMsAvg = 16.7,
     camYaw = 0,
     camPitch = 0.22,
     camDist = defaultWalkDist(),
@@ -909,6 +942,19 @@ export function world(canvas, hooks) {
     },
     get state() {
       return state;
+    },
+    perf() {
+      return {
+        fps: Math.round(fpsAvg),
+        frameMs: Number(frameMsAvg.toFixed(1)),
+        calls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        points: renderer.info.render.points,
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures,
+        pixelRatio: renderer.getPixelRatio(),
+        reducedFx,
+      };
     },
   };
 }

@@ -204,22 +204,79 @@ if (location.pathname.replace(/\/$/, "") === "/admin") {
       photo.showModal();
       scene.pause(true);
     }
-    try {
-      scene = world($("#world"), {
-        stage: onStage,
-        progress: onProgress,
-        photo: (src, list, idx) => onPhoto(src, list, idx),
-        fade: (v) => {
-          $("#transition-light").style.opacity = v;
-        },
-      });
-      $(".loading").remove();
-    } catch (e) {
-      console.error(e);
-      $(".loading").innerHTML =
-        "<p>This scene needs WebGL 2. Enable graphics acceleration or open it in a recent version of Chrome, Edge or Safari.</p>";
-      return;
+    const loadingEl = $(".loading");
+    function showWebGLFallback(err) {
+      console.error(err);
+      const hasGL2 =
+        typeof WebGL2RenderingContext !== "undefined" &&
+        !!document.createElement("canvas").getContext("webgl2");
+      const reason = !hasGL2
+        ? "WebGL 2 graphics acceleration is disabled or unsupported in this browser."
+        : "The 3D graphics context could not be started (" +
+          (err?.message || "GPU memory busy") +
+          ").";
+      loadingEl.hidden = false;
+      loadingEl.innerHTML = `<span>${icon("star")}</span><h2>3D View Unavailable</h2><p>${reason}</p><div class="fallback-actions"><button class="gold" id="retry-webgl">Retry 3D Scene</button><button class="glass" id="fallback-photos">Browse Memory Photos</button><a class="glass" href="/admin">Admin Studio</a></div>`;
+      $("#retry-webgl").onclick = () => {
+        loadingEl.innerHTML = `<span>${icon("star")}</span><p>Retrying 3D scene…</p>`;
+        initWorld();
+      };
+      $("#fallback-photos").onclick = async () => {
+        try {
+          const res = await fetch("/api/content", {
+            signal: AbortSignal.timeout(5000),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const imgs = (data.houses || [])
+              .flatMap((h) => h.photos || [])
+              .map((k) => "/api/media?file=" + encodeURIComponent(k));
+            if (imgs.length) {
+              onPhoto(imgs[0], imgs, 0);
+              return;
+            }
+          }
+        } catch {}
+        loadingEl.querySelector("p").textContent =
+          "No uploaded photos found yet. Open Admin Studio to add memories.";
+      };
     }
+    function initWorld() {
+      try {
+        scene = world($("#world"), {
+          stage: onStage,
+          progress: onProgress,
+          photo: (src, list, idx) => onPhoto(src, list, idx),
+          fade: (v) => {
+            $("#transition-light").style.opacity = v;
+          },
+          contextLost: () => {
+            loadingEl.hidden = false;
+            loadingEl.innerHTML = `<span>${icon("star")}</span><p>Graphics context paused by device…</p><button class="gold" id="reload-webgl">Reload Scene</button>`;
+            $("#reload-webgl").onclick = () => location.reload();
+          },
+          contextRestored: () => {
+            loadingEl.hidden = true;
+          },
+        });
+        loadingEl.hidden = true;
+        window.__afterglowPerf = () => scene.perf();
+        if (new URLSearchParams(location.search).has("perf")) {
+          const hud = document.createElement("div");
+          hud.id = "perf-hud";
+          exp.append(hud);
+          setInterval(() => {
+            const p = scene.perf();
+            hud.textContent = `${p.fps} FPS · ${p.frameMs}ms · ${p.calls} calls · ${p.triangles} tris · dpr ${p.pixelRatio}`;
+          }, 500);
+        }
+        return true;
+      } catch (e) {
+        showWebGLFallback(e);
+        return false;
+      }
+    }
+    if (!initWorld()) return;
     function startMusic() {
       if (playing) return;
       playing = true;
