@@ -1,14 +1,17 @@
 import * as T from "three";
 import { mat } from "./landscape.js";
+import { woodPBR, marbleTex } from "./textures.js";
 export function memoryHouse(scene, samples, loadTexture) {
   const room = new T.Group();
   room.visible = false;
   scene.add(room);
   const meshes = new Map(),
     dummy = new T.Object3D(),
-    cube = new T.BoxGeometry();
-  function box(color, x, y, z, w, h, d, angle = 0) {
-    const m = mat(color);
+    cube = new T.BoxGeometry(),
+    wPBR = woodPBR(),
+    mTex = marbleTex();
+  function box(color, x, y, z, w, h, d, angle = 0, lit = true, tex = null) {
+    const m = mat(color, lit, tex);
     if (!meshes.has(m)) meshes.set(m, []);
     dummy.position.set(x, y, z);
     dummy.scale.set(w, h, d);
@@ -18,21 +21,43 @@ export function memoryHouse(scene, samples, loadTexture) {
   }
   const size = 4.65,
     gold = "#c9a16d";
-  box("#805f52", 0, -0.1, 0, 9.5, 0.2, 9.5);
+  // Polished PBR hardwood floor & plank grooves
+  box("#805f52", 0, -0.1, 0, 9.5, 0.2, 9.5, 0, true, wPBR);
   for (let i = -9; i <= 9; i++)
-    box("#644947", i * 0.5, 0.003, 0, 0.018, 0.004, 9.4);
+    box("#5c423f", i * 0.5, 0.003, 0, 0.018, 0.004, 9.4);
+  // Luxury layered Persian carpet
   box("#875767", 0, 0.012, 0, 3.8, 0.015, 3.25);
   box("#bd9575", 0, 0.023, 0, 3.49, 0.012, 2.94);
   box("#765260", 0, 0.032, 0, 3.37, 0.008, 2.82);
+  // Coffered ceiling & crown molding
   box("#dcc3a7", 0, 4.95, 0, 9.7, 0.14, 9.7);
+  // Grand gold & crystal chandelier above room center
+  box(gold, 0, 4.45, 0, 0.07, 0.9, 0.07);
+  box(gold, 0, 3.96, 0, 1.05, 0.06, 0.06);
+  box(gold, 0, 3.96, 0, 0.06, 0.06, 1.05);
+  box(gold, 0, 3.85, 0, 0.24, 0.16, 0.24);
+  for (const [cx, cz] of [
+    [-0.5, 0],
+    [0.5, 0],
+    [0, -0.5],
+    [0, 0.5],
+    [-0.36, -0.36],
+    [0.36, -0.36],
+    [-0.36, 0.36],
+    [0.36, 0.36],
+  ]) {
+    box(gold, cx, 4.02, cz, 0.08, 0.05, 0.08);
+    box("#ffe7b3", cx, 4.12, cz, 0.065, 0.14, 0.065, 0, false);
+    box("#d9f3ff", cx, 3.84, cz, 0.045, 0.12, 0.045, Math.PI / 4, false);
+  }
   for (let k = 0; k < 4; k++) {
     const a = (k * Math.PI) / 2;
-    function wall(c, u, y, depth, w, h, d) {
+    function wall(c, u, y, depth, w, h, d, lit = true, tex = null) {
       const p = new T.Vector3(u, y, -size + depth).applyAxisAngle(
         new T.Vector3(0, 1, 0),
         a,
       );
-      box(c, p.x, y, p.z, w, h, d, a);
+      box(c, p.x, y, p.z, w, h, d, a, lit, tex);
     }
     wall("#be9986", 0, 2.43, 0, 9.5, 4.9, 0.12);
     wall("#354c51", 0, 0.56, 0.09, 9.4, 1.13, 0.1);
@@ -49,9 +74,44 @@ export function memoryHouse(scene, samples, loadTexture) {
       wall("#486369", u * 1.03, 0.55, 0.16, 0.038, 0.89, 0.032);
     for (const u of [-3.86, 3.86]) {
       wall("#9c7856", u, 2.62, 0.16, 0.17, 0.57, 0.12);
-      wall("#ffe1a5", u, 2.93, 0.28, 0.28, 0.34, 0.24);
+      wall("#ffe1a5", u, 2.93, 0.28, 0.28, 0.34, 0.24, false);
       wall(gold, u, 2.72, 0.3, 0.33, 0.08, 0.31);
     }
+    // Draped velvet curtain panels & corner wainscoting accent
+    for (const u of [-4.22, 4.22]) {
+      wall("#5e2c3e", u, 2.78, 0.2, 0.36, 3.35, 0.12);
+      wall(gold, u, 4.46, 0.22, 0.44, 0.06, 0.14);
+    }
+    // Low luxury sofa & marble side table along wall base (below photo frames)
+    if (k % 2 === 0) {
+      wall("#5a3242", 0, 0.26, 0.62, 2.35, 0.4, 0.72);
+      wall("#6e3f52", 0, 0.56, 0.34, 2.35, 0.44, 0.16);
+      wall("#6e3f52", -1.1, 0.44, 0.62, 0.16, 0.36, 0.72);
+      wall("#6e3f52", 1.1, 0.44, 0.62, 0.16, 0.36, 0.72);
+      wall("#e8cfb2", -0.72, 0.52, 0.56, 0.34, 0.24, 0.18);
+      wall("#d89aa8", 0.72, 0.52, 0.56, 0.34, 0.24, 0.18);
+      wall(gold, 0, 0.22, 1.32, 0.9, 0.04, 0.55);
+      wall("#dfd5ca", 0, 0.26, 1.32, 0.86, 0.04, 0.52, true, mTex);
+    }
+  }
+  // Corner potted indoor plants & warm floor lamps
+  for (const [px, pz] of [
+    [-3.75, -3.75],
+    [3.75, 3.75],
+  ]) {
+    box("#5c443e", px, 0.24, pz, 0.44, 0.48, 0.44);
+    box(gold, px, 0.46, pz, 0.48, 0.05, 0.48);
+    box("#3d2d28", px, 0.78, pz, 0.08, 0.7, 0.08);
+    box("#265946", px, 1.15, pz, 0.52, 0.44, 0.52, 0.4);
+    box("#316e56", px + 0.1, 1.36, pz - 0.08, 0.36, 0.32, 0.36, 0.9);
+  }
+  for (const [lx, lz] of [
+    [3.75, -3.75],
+    [-3.75, 3.75],
+  ]) {
+    box(gold, lx, 0.04, lz, 0.38, 0.06, 0.38);
+    box(gold, lx, 0.95, lz, 0.06, 1.82, 0.06);
+    box("#ffe3a8", lx, 1.88, lz, 0.38, 0.32, 0.38, 0, false);
   }
   for (const [m, list] of meshes) {
     const ins = new T.InstancedMesh(cube, m, list.length);
@@ -98,10 +158,29 @@ export function memoryHouse(scene, samples, loadTexture) {
   heart.bezierCurveTo(0.115, 0.26, 0.36, 0.11, 0, -0.13);
   const head = new T.Mesh(
     new T.ShapeGeometry(heart),
-    new T.MeshBasicMaterial({ color: "#fff2cb", side: T.DoubleSide }),
+    new T.MeshBasicMaterial({ color: "#fff5d6", side: T.DoubleSide, toneMapped: false }),
   );
   spirit.add(head);
-  const spiritLight = new T.PointLight("#ff90ac", 5, 4);
+  const spiritCore = new T.Mesh(
+    new T.ShapeGeometry(heart),
+    new T.MeshBasicMaterial({ color: "#ff9ec4", side: T.DoubleSide, transparent: true, opacity: 0.65, toneMapped: false }),
+  );
+  spiritCore.scale.setScalar(1.38);
+  spirit.add(spiritCore);
+  const spiritSparkles = Array.from({ length: 14 }, (_, i) => {
+    const sp = new T.Sprite(
+      new T.SpriteMaterial({
+        map: stex,
+        color: i % 2 ? "#ffe8a6" : "#ff9ec4",
+        blending: T.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+      }),
+    );
+    spirit.add(sp);
+    return sp;
+  });
+  const spiritLight = new T.PointLight("#ff90ac", 5.5, 4.5);
   spirit.add(spiritLight);
   const frames = [],
     rings = [];
@@ -113,22 +192,45 @@ export function memoryHouse(scene, samples, loadTexture) {
     new T.Euler(0.72, 0, 0.24),
     new T.Euler(-0.68, 0, 0.96),
     new T.Euler(1.16, 0, -0.78),
+    new T.Euler(0.32, 0, -1.12),
   ];
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     const r = new T.Mesh(
-      new T.TorusGeometry(1.42 + i * 0.34, 0.052, 12, 96),
+      new T.TorusGeometry(1.48 + i * 0.3, 0.056, 14, 96),
       new T.MeshStandardMaterial({
-        color: "#ffd98a",
-        metalness: 0.74,
-        roughness: 0.2,
-        emissive: "#d18228",
-        emissiveIntensity: 0.72,
+        color: "#ffe099",
+        metalness: 0.85,
+        roughness: 0.16,
+        envMapIntensity: 1.45,
+        emissive: "#d98c2b",
+        emissiveIntensity: 0.85,
       }),
     );
     r.position.y = 1.45;
     room.add(r);
     rings.push(r);
   }
+  const ringGlow = new T.PointLight("#ffd68a", 0, 6);
+  ringGlow.position.set(0, 1.55, 0);
+  room.add(ringGlow);
+  const ringDustCount = 72;
+  const ringDustGeo = new T.BufferGeometry();
+  const ringDustArr = new Float32Array(ringDustCount * 3);
+  ringDustGeo.setAttribute("position", new T.BufferAttribute(ringDustArr, 3));
+  const ringDust = new T.Points(
+    ringDustGeo,
+    new T.PointsMaterial({
+      size: 0.09,
+      map: stex,
+      color: "#ffe4a8",
+      transparent: true,
+      opacity: 0.85,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  ringDust.visible = false;
+  room.add(ringDust);
   function clear() {
     gen++;
     for (const f of frames) {
@@ -234,8 +336,23 @@ export function memoryHouse(scene, samples, loadTexture) {
     head.position.copy(trail[0].position);
     head.quaternion.copy(cam.quaternion);
     head.scale.setScalar(amt);
+    spiritCore.position.copy(head.position);
+    spiritCore.quaternion.copy(cam.quaternion);
+    spiritCore.scale.setScalar(amt * (1.3 + 0.14 * Math.sin(t * 4.5)));
+    for (let i = 0; i < spiritSparkles.length; i++) {
+      const sp = spiritSparkles[i],
+        sa = t * 2.1 + i * ((Math.PI * 2) / spiritSparkles.length),
+        sr = 0.28 + 0.14 * Math.sin(t * 3.1 + i);
+      sp.position.set(
+        head.position.x + Math.cos(sa) * sr,
+        head.position.y + Math.sin(sa * 1.4) * 0.24,
+        head.position.z + Math.sin(sa) * sr,
+      );
+      sp.scale.setScalar((0.08 + 0.04 * Math.sin(t * 5 + i)) * amt);
+      sp.material.opacity = amt * (0.55 + 0.4 * Math.sin(t * 4 + i));
+    }
     spiritLight.position.copy(head.position);
-    spiritLight.intensity = amt * 4.5;
+    spiritLight.intensity = amt * 5.2;
   }
   function view(t, cam, target, dt, isPortrait, reduced, orbit) {
     const f = frames[index];
@@ -284,10 +401,25 @@ export function memoryHouse(scene, samples, loadTexture) {
         spin = reduced ? 0 : t * (i % 2 ? -0.24 : 0.28);
       r.rotation.set(base.x, spin, base.z);
     });
+    ringGlow.intensity = ringMode ? 7.5 : 0;
+    ringDust.visible = ringMode && !reduced;
+    if (ringDust.visible) {
+      for (let i = 0; i < ringDustCount; i++) {
+        const ri = i % 4,
+          rad = 1.48 + ri * 0.3 + Math.sin(t * 1.4 + i) * 0.14,
+          a = t * (ri % 2 ? -0.35 : 0.38) + (i * Math.PI * 2) / ringDustCount;
+        const p = new T.Vector3(Math.cos(a) * rad, Math.sin(t * 2 + i) * 0.12, Math.sin(a) * rad);
+        p.applyEuler(ringAxes[ri]);
+        ringDustArr[i * 3] = p.x;
+        ringDustArr[i * 3 + 1] = 1.45 + p.y;
+        ringDustArr[i * 3 + 2] = p.z;
+      }
+      ringDustGeo.attributes.position.needsUpdate = true;
+    }
     frames.forEach((fr, i) => {
       if (ringMode) {
-        const ri = i % 3,
-          rad = 1.42 + ri * 0.34 + 0.52,
+        const ri = i % 4,
+          rad = 1.48 + ri * 0.3 + 0.54,
           a =
             (reduced ? 0 : t * (ri % 2 ? -0.18 : 0.2)) +
             (i * 2 * Math.PI) / frames.length;
