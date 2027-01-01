@@ -222,6 +222,35 @@ export function world(canvas, hooks) {
     }
     return { ...p, x, y, z, offset, dirs };
   });
+  const groundMist = points(Math.round(44 * snowScale), 2.8, "#6f8fb8", 0.075, true);
+  for (let i = 0; i < groundMist.arr.length; i += 3) {
+    groundMist.arr.set(
+      [(Math.random() - 0.5) * 26, 0.25 + Math.random() * 0.65, (Math.random() - 0.5) * 26],
+      i,
+    );
+  }
+  const fireflies = points(Math.round(36 * snowScale), 0.13, "#ffe082", 0.85, false);
+  for (let i = 0; i < fireflies.arr.length; i += 3) {
+    fireflies.arr.set(
+      [(Math.random() - 0.5) * 22, 0.35 + Math.random() * 1.9, (Math.random() - 0.5) * 22],
+      i,
+    );
+  }
+  const shootingGeo = new T.BufferGeometry().setFromPoints([
+    new T.Vector3(0, 0, 0),
+    new T.Vector3(2.8, 1.1, 0),
+  ]);
+  const shootingMat = new T.LineBasicMaterial({
+    color: "#fff8e1",
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const shootingStar = new T.Line(shootingGeo, shootingMat);
+  shootingStar.frustumCulled = false;
+  scene.add(shootingStar);
+  const fountainSpray = points(28, 0.075, "#c2f0ff", 0.82, true);
   const loader = new T.TextureLoader(),
     house = memoryHouse(scene, samples, loadTexture),
     metro = kanpurMetro(scene),
@@ -885,19 +914,75 @@ export function world(canvas, hooks) {
       reduced,
     );
     const snowActive = !reduced && state !== "memories" && state !== "lift";
+    const windX = Math.sin(elapsed * 0.25) * 0.42 + 0.16;
+    const windZ = Math.cos(elapsed * 0.19) * 0.22;
     for (let li = 0; li < snowLayers.length; li++) {
       const sl = snowLayers[li];
       sl.obj.visible = snowActive && (!reducedFx || li < 2);
       if (!sl.obj.visible) continue;
       sl.obj.position.set(couplePos.x, 0, couplePos.z);
+      const half = sl.range * 0.5;
       const activeCount = reducedFx ? Math.ceil(sl.count * 0.6) : sl.count;
       sl.geo.setDrawRange(0, activeCount);
       for (let i = 0; i < activeCount * 3; i += 3) {
         sl.arr[i + 1] -= dt * (sl.speed + (i % 7) * 0.045);
         if (sl.arr[i + 1] < 0) sl.arr[i + 1] = 12;
-        sl.arr[i] += sl.sway * dt * Math.sin(elapsed + i);
+        sl.arr[i] += (windX + sl.sway * Math.sin(elapsed + i)) * dt;
+        sl.arr[i + 2] += (windZ + sl.sway * 0.6 * Math.cos(elapsed * 0.8 + i)) * dt;
+        if (sl.arr[i] > half) sl.arr[i] -= sl.range;
+        else if (sl.arr[i] < -half) sl.arr[i] += sl.range;
+        if (sl.arr[i + 2] > half) sl.arr[i + 2] -= sl.range;
+        else if (sl.arr[i + 2] < -half) sl.arr[i + 2] += sl.range;
       }
       sl.attr.needsUpdate = true;
+    }
+    groundMist.obj.visible = snowActive && !reducedFx;
+    if (groundMist.obj.visible) {
+      groundMist.obj.position.set(couplePos.x, 0, couplePos.z);
+      for (let i = 0; i < groundMist.arr.length; i += 3) {
+        groundMist.arr[i] += windX * 0.45 * dt;
+        if (groundMist.arr[i] > 13) groundMist.arr[i] = -13;
+        else if (groundMist.arr[i] < -13) groundMist.arr[i] = 13;
+      }
+      groundMist.attr.needsUpdate = true;
+    }
+    fireflies.obj.visible = snowActive;
+    if (fireflies.obj.visible) {
+      fireflies.obj.position.set(couplePos.x, 0, couplePos.z);
+      fireflies.obj.material.opacity = 0.55 + 0.35 * Math.sin(elapsed * 2.4);
+      for (let i = 0; i < fireflies.arr.length; i += 3) {
+        fireflies.arr[i] += Math.sin(elapsed * 0.9 + i) * 0.25 * dt;
+        fireflies.arr[i + 1] += Math.cos(elapsed * 1.3 + i * 0.7) * 0.16 * dt;
+        fireflies.arr[i + 2] += Math.cos(elapsed * 0.8 + i * 1.1) * 0.25 * dt;
+      }
+      fireflies.attr.needsUpdate = true;
+    }
+    const shootCycle = elapsed % 9.2;
+    shootingStar.visible = snowActive && shootCycle < 1.1;
+    if (shootingStar.visible) {
+      const p = shootCycle / 1.1;
+      const sx = camera.position.x + 28 - p * 44;
+      const sy = 26 - p * 12;
+      const sz = camera.position.z - 52 + p * 8;
+      shootingStar.position.set(sx, sy, sz);
+      shootingMat.opacity = Math.sin(p * Math.PI) * 0.95;
+    }
+    fountainSpray.obj.visible = snowActive;
+    if (fountainSpray.obj.visible) {
+      const nearIdx = Math.max(0, Math.round((s - 10) / SPACING));
+      const gs = station(nearIdx) - 1.5;
+      const fx = roadX(gs) - side(nearIdx) * 8.2;
+      fountainSpray.obj.position.set(fx, 0, -gs);
+      for (let i = 0; i < fountainSpray.count; i++) {
+        const t = (elapsed * 1.25 + i / fountainSpray.count) % 1;
+        const a = (i * 2.39996) % (Math.PI * 2);
+        const r = t * 0.56;
+        const idx = i * 3;
+        fountainSpray.arr[idx] = Math.cos(a) * r;
+        fountainSpray.arr[idx + 1] = 1.48 + (1.65 * t - 2.55 * t * t);
+        fountainSpray.arr[idx + 2] = Math.sin(a) * r;
+      }
+      fountainSpray.attr.needsUpdate = true;
     }
     for (let fi = 0; fi < fireworks.length; fi++) {
       const fw = fireworks[fi];
