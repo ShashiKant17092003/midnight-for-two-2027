@@ -486,8 +486,8 @@ export function makeCouple() {
           }
         } else if (pose === "kiss") {
           const u = kissAmt;
-          const sway = Math.sin(t * 1.15) * 0.015 * u;
-          const sep = T.MathUtils.lerp(0.4, 0.2, u);
+          const sway = Math.sin(t * 1.15) * 0.014 * u;
+          const sep = T.MathUtils.lerp(0.44, 0.29, u);
           r.root.position.x = T.MathUtils.lerp(
             r.root.position.x,
             -r.dir * sep,
@@ -500,30 +500,30 @@ export function makeCouple() {
             1 - Math.exp(-dt * 4),
           );
           r.body.position.y = Math.sin(t * 1.5 + idx) * 0.004;
-          r.body.rotation.x = -0.14 * u;
+          r.body.rotation.x = -0.07 * u;
           r.body.rotation.z = sway;
           r.legs[0].hip.rotation.x = 0.04 * u;
           r.legs[0].knee.rotation.x = -0.04 * u;
           r.legs[1].hip.rotation.x = -0.04 * u;
           r.legs[1].knee.rotation.x = 0;
           if (idx === 0) {
-            r.head.rotation.x = -0.05 * u;
+            r.head.rotation.x = -0.04 * u;
             r.head.rotation.y = 0;
-            r.head.rotation.z = 0.14 * u;
-            // His arms wrap around her waist/back
-            r.innerArm.shoulder.rotation.set(0.92 * u, 0.22 * u, -0.34 * u);
-            r.innerArm.elbow.rotation.set(0.88 * u, 0, 0);
-            r.outerArm.shoulder.rotation.set(0.98 * u, -0.12 * u, 0.32 * u);
-            r.outerArm.elbow.rotation.set(0.84 * u, 0, 0);
+            r.head.rotation.z = 0.12 * u;
+            // His arms wrap around her waist without passing through her torso
+            r.innerArm.shoulder.rotation.set(0.68 * u, 0.28 * u, -0.44 * u);
+            r.innerArm.elbow.rotation.set(1.25 * u, 0, 0);
+            r.outerArm.shoulder.rotation.set(0.72 * u, -0.22 * u, 0.42 * u);
+            r.outerArm.elbow.rotation.set(1.18 * u, 0, 0);
           } else {
-            r.head.rotation.x = 0.07 * u;
+            r.head.rotation.x = 0.06 * u;
             r.head.rotation.y = 0;
-            r.head.rotation.z = -0.14 * u;
-            // Her inner hand gently lifts to his cheek/neck, outer wraps his shoulder
-            r.innerArm.shoulder.rotation.set(1.52 * u, -0.22 * u, 0.32 * u);
-            r.innerArm.elbow.rotation.set(1.05 * u, 0, 0);
-            r.outerArm.shoulder.rotation.set(1.18 * u, 0.12 * u, -0.3 * u);
-            r.outerArm.elbow.rotation.set(0.82 * u, 0, 0);
+            r.head.rotation.z = -0.12 * u;
+            // Her inner hand gently lifts to his cheek, outer wraps his shoulder
+            r.innerArm.shoulder.rotation.set(1.12 * u, -0.28 * u, 0.42 * u);
+            r.innerArm.elbow.rotation.set(1.42 * u, 0, 0);
+            r.outerArm.shoulder.rotation.set(0.88 * u, 0.24 * u, -0.42 * u);
+            r.outerArm.elbow.rotation.set(1.22 * u, 0, 0);
           }
         } else {
           // Default walking together & holding hands

@@ -1,5 +1,5 @@
 import * as T from "three";
-import { marbleTex, woodTex, neonSignTex } from "./textures.js";
+import { marbleTex, woodPBR, neonSignTex } from "./textures.js";
 
 export function aestheticLift(scene) {
   const cabin = new T.Group();
@@ -7,26 +7,34 @@ export function aestheticLift(scene) {
   scene.add(cabin);
 
   const mTex = marbleTex(),
-    wTex = woodTex();
+    wPBR = woodPBR();
   const box = new T.BoxGeometry(),
     cyl = new T.CylinderGeometry(1, 1, 1, 12);
   const mats = new Map();
   function m(color, opts = {}) {
-    const key = color + JSON.stringify(opts);
-    if (!mats.has(key))
+    const key = color + JSON.stringify({ ...opts, map: opts.map?.uuid || opts.map?.map?.uuid || "" });
+    if (!mats.has(key)) {
+      const pbr = opts.map;
+      const map = pbr && pbr.isTexture ? pbr : pbr?.map || null;
+      const normalMap = pbr && !pbr.isTexture ? pbr.normalMap || null : null;
+      const roughnessMap = pbr && !pbr.isTexture ? pbr.roughnessMap || null : null;
       mats.set(
         key,
         opts.basic
-          ? new T.MeshBasicMaterial({ color })
+          ? new T.MeshBasicMaterial({ color, toneMapped: false })
           : new T.MeshStandardMaterial({
               color,
               roughness: opts.roughness ?? 0.45,
               metalness: opts.metalness ?? 0.15,
-              map: opts.map ?? null,
+              envMapIntensity: opts.envMapIntensity ?? 1.0,
+              map,
+              normalMap,
+              roughnessMap,
               emissive: opts.emissive ?? 0x000000,
               emissiveIntensity: opts.emissiveIntensity ?? 0,
             }),
       );
+    }
     return mats.get(key);
   }
   function part(color, x, y, z, w, h, d, opts = {}) {
@@ -38,26 +46,27 @@ export function aestheticLift(scene) {
     return mesh;
   }
 
-  // Terrazzo marble floor & warm gold border
-  part("#ede3d8", 0, -0.05, 0, 5.4, 0.12, 5.4, { map: mTex, roughness: 0.3 });
-  part("#d9b372", 0, 0.015, 0, 4.6, 0.01, 4.6, { metalness: 0.72, roughness: 0.25 });
-  part("#f2e8de", 0, 0.02, 0, 4.4, 0.01, 4.4, { map: mTex, roughness: 0.25 });
+  // Terrazzo marble floor & warm brushed-gold inlay border
+  part("#ede3d8", 0, -0.05, 0, 5.4, 0.12, 5.4, { map: mTex, roughness: 0.28, envMapIntensity: 1.2 });
+  part("#d9b372", 0, 0.015, 0, 4.6, 0.01, 4.6, { metalness: 0.82, roughness: 0.18, envMapIntensity: 1.4 });
+  part("#f2e8de", 0, 0.02, 0, 4.4, 0.01, 4.4, { map: mTex, roughness: 0.24, envMapIntensity: 1.25 });
 
-  // Ceiling with recessed halo that softens into a warm intimate glow
+  // Ceiling with recessed halo & perimeter LED cove lighting
   part("#2a222b", 0, 3.85, 0, 5.6, 0.16, 5.6);
-  const haloMat = new T.MeshBasicMaterial({ color: "#ffe7bd" });
+  const haloMat = new T.MeshBasicMaterial({ color: "#ffe7bd", toneMapped: false });
   const halo = new T.Mesh(new T.TorusGeometry(1.45, 0.05, 10, 64), haloMat);
   halo.rotation.x = Math.PI / 2;
   halo.position.y = 3.74;
   cabin.add(halo);
 
   // Vanity rim light material (transitions warm/amber as doors close)
-  const rimMat = new T.MeshBasicMaterial({ color: "#ffe8c2" });
-  // Mirror tint material (warms slightly to reflect intimate rose-gold glow)
+  const rimMat = new T.MeshBasicMaterial({ color: "#ffe8c2", toneMapped: false });
+  // Optimized mirror material reflecting environment & warm rose-gold tint
   const mirrorMat = new T.MeshStandardMaterial({
     color: "#c6d6e6",
-    metalness: 0.92,
-    roughness: 0.08,
+    metalness: 0.94,
+    roughness: 0.06,
+    envMapIntensity: 1.65,
     emissive: "#52252a",
     emissiveIntensity: 0,
   });
@@ -76,27 +85,36 @@ export function aestheticLift(scene) {
       g.add(mesh);
       return mesh;
     };
-    // Wall backing & walnut wainscot
+    // Wall backing, dark polished wood wainscot & LED cove strip
     wp("#d6c5b6", 0, 1.9, -w, 5.3, 3.8, 0.12, { roughness: 0.6 });
-    wp("#694c42", 0, 0.45, -w + 0.07, 5.2, 0.9, 0.06, { map: wTex, roughness: 0.65 });
-    wp("#e5be79", 0, 0.92, -w + 0.09, 5.2, 0.07, 0.08, { metalness: 0.72, roughness: 0.22 });
-    wp("#e5be79", 0, 3.65, -w + 0.09, 5.2, 0.08, 0.08, { metalness: 0.72, roughness: 0.22 });
+    wp("#5c4038", 0, 0.45, -w + 0.07, 5.2, 0.9, 0.06, { map: wPBR, roughness: 0.42 });
+    wp("#e5be79", 0, 0.92, -w + 0.09, 5.2, 0.07, 0.08, { metalness: 0.82, roughness: 0.18, envMapIntensity: 1.35 });
+    wp("#e5be79", 0, 3.65, -w + 0.09, 5.2, 0.08, 0.08, { metalness: 0.82, roughness: 0.18, envMapIntensity: 1.35 });
+    wp("#ffe8c2", 0, 3.72, -w + 0.12, 4.9, 0.04, 0.05, { mat: rimMat });
     if (k !== 2) {
-      wp("#e5be79", 0, 2.25, -w + 0.08, 3.3, 2.35, 0.06, { metalness: 0.75, roughness: 0.2 });
+      wp("#e5be79", 0, 2.25, -w + 0.08, 3.3, 2.35, 0.06, { metalness: 0.82, roughness: 0.18, envMapIntensity: 1.35 });
       wp("#c6d6e6", 0, 2.25, -w + 0.12, 3.12, 2.18, 0.03, { mat: mirrorMat });
+      // Brushed-gold cabin handrail
+      wp("#e5be79", 0, 1.05, -w + 0.18, 3.4, 0.05, 0.06, { metalness: 0.84, roughness: 0.18, envMapIntensity: 1.4 });
       for (const sx of [-1.62, 1.62])
         wp("#ffe8c2", sx, 2.25, -w + 0.13, 0.06, 2.15, 0.04, { mat: rimMat });
     } else {
       // Sliding brushed-gold elevator doors that close smoothly when entering
       for (const side of [-1, 1]) {
         const door = wp("#d8b67b", side * 1.45, 1.55, -w + 0.09, 1.65, 3.05, 0.07, {
-          metalness: 0.68,
-          roughness: 0.28,
+          metalness: 0.78,
+          roughness: 0.22,
+          envMapIntensity: 1.35,
         });
         doors.push({ mesh: door, side });
       }
-      wp("#2a222b", 2.0, 1.6, -w + 0.1, 0.34, 0.75, 0.05);
-      wp("#ffe09e", 2.0, 1.72, -w + 0.13, 0.12, 0.12, 0.02, { basic: true });
+      // Illuminated floor indicator above doors & multi-button gold control panel
+      wp("#1b1620", 0, 3.25, -w + 0.11, 0.95, 0.34, 0.05);
+      wp("#ffd996", 0, 3.25, -w + 0.14, 0.52, 0.14, 0.02, { basic: true });
+      wp("#2a222b", 2.0, 1.6, -w + 0.1, 0.36, 0.84, 0.05);
+      wp("#e5be79", 2.0, 1.6, -w + 0.09, 0.4, 0.88, 0.03, { metalness: 0.8 });
+      for (const by of [1.82, 1.66, 1.5, 1.34])
+        wp(by === 1.66 ? "#ff9ec4" : "#ffe09e", 2.0, by, -w + 0.135, 0.1, 0.1, 0.02, { basic: true });
     }
   }
 
