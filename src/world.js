@@ -281,7 +281,34 @@ export function world(canvas, hooks) {
     camDist = defaultWalkDist(),
     proposalAccepted = false,
     proposalTime = 0,
-    proposalManual = false;
+    proposalManual = false,
+    qualityMode = "auto",
+    cinematic = false;
+  function setQuality(mode) {
+    qualityMode = mode;
+    if (mode === "low") {
+      dprCap = 0.85;
+      reducedFx = true;
+      renderer.shadowMap.enabled = false;
+      moonLight.castShadow = false;
+    } else if (mode === "medium") {
+      dprCap = portrait() ? 1.15 : 1.35;
+      reducedFx = false;
+      renderer.shadowMap.enabled = true;
+      moonLight.castShadow = !lowEnd;
+    } else if (mode === "high") {
+      dprCap = Math.min(2, window.devicePixelRatio || 1.5);
+      reducedFx = false;
+      renderer.shadowMap.enabled = true;
+      moonLight.castShadow = true;
+    } else {
+      dprCap = portrait() ? (lowEnd ? 1.0 : 1.25) : lowEnd ? 1.25 : 1.5;
+      reducedFx = lowEnd;
+      renderer.shadowMap.enabled = !lowEnd;
+      moonLight.castShadow = !lowEnd;
+    }
+    resize();
+  }
   const houseOrbit = {
       yaw: 0,
       pitch: 0.15,
@@ -684,17 +711,19 @@ export function world(canvas, hooks) {
     let dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     if (document.hidden || paused) return;
-    if (dt > 0.044) slow++;
-    else slow = Math.max(0, slow - 2);
-    if (slow > 45) {
-      slow = 0;
-      if (!reducedFx) {
-        reducedFx = true;
-        renderer.shadowMap.enabled = false;
-        moonLight.castShadow = false;
-      } else if (dprCap > 0.85) {
-        dprCap = Math.max(0.85, dprCap - 0.15);
-        resize();
+    if (qualityMode === "auto") {
+      if (dt > 0.044) slow++;
+      else slow = Math.max(0, slow - 2);
+      if (slow > 45) {
+        slow = 0;
+        if (!reducedFx) {
+          reducedFx = true;
+          renderer.shadowMap.enabled = false;
+          moonLight.castShadow = false;
+        } else if (dprCap > 0.85) {
+          dprCap = Math.max(0.85, dprCap - 0.15);
+          resize();
+        }
       }
     }
     elapsed += dt;
@@ -842,9 +871,20 @@ export function world(canvas, hooks) {
             1 - Math.exp(-dt * 3.0),
           );
         } else {
-          const orbitYaw =
-              state === "turn" || state === "passing" ? yaw : yaw + camYaw,
-            pitch = state === "turn" || state === "passing" ? 0.22 : camPitch,
+          const cineYaw =
+              cinematic && !pointers.size && state === "walk"
+                ? Math.sin(elapsed * 0.28) * 0.42
+                : 0,
+            orbitYaw =
+              state === "turn" || state === "passing"
+                ? yaw
+                : yaw + camYaw + cineYaw,
+            pitch =
+              state === "turn" || state === "passing"
+                ? 0.22
+                : cinematic && !pointers.size && state === "walk"
+                  ? 0.16 + Math.sin(elapsed * 0.21) * 0.05
+                  : camPitch,
             dist =
               state === "turn" || state === "passing"
                 ? defaultWalkDist()
@@ -856,14 +896,29 @@ export function world(canvas, hooks) {
             camLerp = 1 - Math.exp(-dt * (pointers.size ? 14 : 6));
           tmp.set(
             couplePos.x - fx * cosP * dist,
-            Math.max(0.35, couplePos.y + 1.45 + sinP * dist),
+            Math.max(0.45, couplePos.y + 1.45 + sinP * dist),
             couplePos.z - fz * cosP * dist,
           );
+          // Camera collision clamp: stay above ground, outside house facades, and inside Metro edge
+          tmp.y = Math.max(0.48, tmp.y);
+          if (state === "metro") {
+            tmp.x = Math.min(tmp.x, roadX(metro.anchorS) + 4.95);
+          } else {
+            const nearHouse = houses[hi];
+            if (nearHouse) {
+              const hst = station(hi),
+                hsd = side(hi),
+                hx = roadX(hst) + hsd * 12;
+              if (Math.abs(tmp.x - hx) < 2.35 && Math.abs(tmp.z + hst) < 3.35) {
+                tmp.x = hx - hsd * 2.4;
+              }
+            }
+          }
           camera.position.lerp(tmp, camLerp);
           lookTarget.lerp(
             tmp.set(
               couplePos.x + fx * 1.4,
-              Math.max(0.3, couplePos.y + 1.5 - sinP * 0.45),
+              Math.max(0.35, couplePos.y + 1.5 - sinP * 0.45),
               couplePos.z + fz * 1.4,
             ),
             camLerp,
@@ -1069,6 +1124,16 @@ export function world(canvas, hooks) {
     },
     get state() {
       return state;
+    },
+    setQuality,
+    get quality() {
+      return qualityMode;
+    },
+    setCinematic(on) {
+      cinematic = Boolean(on);
+    },
+    get cinematic() {
+      return cinematic;
     },
     perf() {
       return {

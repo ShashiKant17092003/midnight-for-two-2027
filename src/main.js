@@ -1,11 +1,12 @@
 import "./style.css";
 import { icon, brand } from "./icons.js";
+import { createAmbience } from "./audio.js";
 const app = document.querySelector("#app");
 if (location.pathname.replace(/\/$/, "") === "/admin") {
   import("./admin.js").then((m) => m.admin(app));
 } else {
   app.innerHTML = `<div class="experience" data-stage="walk"><canvas id="world" aria-label="A couple walking beneath fairy lights in a snowy forest"></canvas><div class="shade"></div>
-<header><a class="brand" href="/" aria-label="Afterglow home">${brand}</a><ol class="chapters" aria-label="Journey progress"><li>The road</li><li>The gate</li><li>The house</li></ol><div class="header-actions"><button class="glass" id="reset-view" aria-label="Reset camera view">${icon("compass")}<span>Reset view</span></button><button class="glass" id="sound" aria-label="Mute music">${icon("sound")}<span>Sound on</span></button></div></header><div class="gate-banner" aria-live="polite"><small id="direction"></small><strong id="gate-banner-label"></strong></div><div id="transition-light"></div>
+<header><a class="brand" href="/" aria-label="Afterglow home">${brand}</a><ol class="chapters" aria-label="Journey progress"><li>The road</li><li>The gate</li><li>The house</li></ol><div class="header-actions"><button class="glass compact" id="quality-btn" aria-label="Graphics quality"><span>Auto</span></button><button class="glass compact" id="cine-btn" aria-label="Toggle cinematic camera" aria-pressed="false"><span>Cine</span></button><button class="glass compact" id="fs-btn" aria-label="Toggle fullscreen"><span>⛶</span></button><button class="glass" id="reset-view" aria-label="Reset camera view">${icon("compass")}<span>Reset view</span></button><button class="glass" id="sound" aria-label="Mute music">${icon("sound")}<span>Sound on</span></button></div></header><div class="gate-banner" aria-live="polite"><small id="direction"></small><strong id="gate-banner-label"></strong></div><div id="transition-light"></div>
 <div class="stagecopy"><div class="eyebrow"><i></i><span id="chapter">CHAPTER ONE</span></div><h1 id="title">The memory<br><em>road.</em></h1><p id="hint">Follow the lanterns through the gardens.</p><div class="metro-actions"><button class="gold" id="propose-yes" hidden>Yes, always ♥</button><button class="gold" id="action" hidden></button></div><div id="house-tools" hidden><div class="photo-nav"><button id="prev" aria-label="Previous wall photo">‹</button><button id="open-frame">Open photo</button><button id="next" aria-label="Next wall photo">›</button></div><button id="rings">Memory rings</button><button id="replay">Replay walk</button></div><div class="zone-nav" aria-label="Explore areas"><button class="zone-pill active" data-zone="road">Gardens &amp; Road</button><button class="zone-pill" data-zone="metro">Kanpur Metro</button><button class="zone-pill" data-zone="lift">Lift Moment</button></div></div>
 <div class="controls"><div class="joystick" id="joy" aria-label="Drag to walk"><span class="north">⌃</span><span class="south">⌃</span><span class="west">⌃</span><span class="east">⌃</span><b id="knob"></b></div><div class="keyhelp"><div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div><small>or arrow keys to walk</small></div></div>
 <footer><span class="date">${icon("moon")}<span id="date">01.01.2027</span></span><div class="route"><span>Path to the gate</span><i><b id="fill"></b></i><span id="pct">0%</span></div><button id="help" aria-label="Open controls and credits">${icon("help")}</button></footer>
@@ -26,6 +27,7 @@ if (location.pathname.replace(/\/$/, "") === "/admin") {
     try {
       muted = localStorage.getItem("afterglow-muted") === "yes";
     } catch {}
+    const ambience = createAmbience();
     const audio = new Audio("/midnight.mp3");
     audio.loop = true;
     audio.volume = 0.48;
@@ -33,6 +35,7 @@ if (location.pathname.replace(/\/$/, "") === "/admin") {
     let playing = false;
     function syncSound() {
       audio.muted = muted;
+      ambience.setMuted(muted);
       soundBtn.innerHTML =
         icon(muted ? "mute" : "sound") +
         "<span>Sound " +
@@ -59,6 +62,7 @@ if (location.pathname.replace(/\/$/, "") === "/admin") {
     const proposeYes = $("#propose-yes");
     function onStage(stage, info) {
       exp.dataset.stage = stage;
+      ambience.setScene(stage);
       const inHouse = stage === "memories",
         inMetro = stage === "metro",
         inLift = stage === "lift",
@@ -278,6 +282,7 @@ if (location.pathname.replace(/\/$/, "") === "/admin") {
     }
     if (!initWorld()) return;
     function startMusic() {
+      ambience.start();
       if (playing) return;
       playing = true;
       if (!muted) audio.play().catch(() => {});
@@ -285,6 +290,27 @@ if (location.pathname.replace(/\/$/, "") === "/admin") {
     ["pointerdown", "keydown", "click"].forEach((ev) =>
       window.addEventListener(ev, startMusic, { once: true, capture: true }),
     );
+    const qualities = ["auto", "high", "medium", "low"],
+      qLabels = { auto: "Auto", high: "High", medium: "Med", low: "Low" },
+      qBtn = $("#quality-btn"),
+      cBtn = $("#cine-btn"),
+      fBtn = $("#fs-btn");
+    qBtn.onclick = () => {
+      const next = qualities[(qualities.indexOf(scene.quality) + 1) % qualities.length];
+      scene.setQuality(next);
+      qBtn.querySelector("span").textContent = qLabels[next];
+    };
+    cBtn.onclick = () => {
+      const next = !scene.cinematic;
+      scene.setCinematic(next);
+      cBtn.classList.toggle("active", next);
+      cBtn.setAttribute("aria-pressed", String(next));
+    };
+    if (!document.documentElement.requestFullscreen) fBtn.hidden = true;
+    fBtn.onclick = () => {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else document.documentElement.requestFullscreen?.().catch(() => {});
+    };
     action.onclick = () => {
       startMusic();
       if (["junction", "gate", "metro"].includes(scene.state)) {

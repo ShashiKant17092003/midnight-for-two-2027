@@ -45,6 +45,40 @@ select:focus-visible {
 button[hidden] {
   display: none !important;
 }
+.glass.compact {
+  padding: 6px 10px;
+  font-size: 12px;
+  min-height: 32px;
+}
+.glass.active {
+  border-color: rgba(239, 208, 150, 0.72);
+  background: rgba(239, 208, 150, 0.22);
+  color: #fff3d6;
+}
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+@media (max-width: 560px) {
+  .brand {
+    font-size: 26px !important;
+  }
+  .header-actions {
+    gap: 5px;
+  }
+  .header-actions .glass {
+    padding: 6px 8px;
+    font-size: 11px;
+    min-height: 32px;
+  }
+  #reset-view span,
+  #sound span {
+    display: none;
+  }
+}
 svg {
   width: 19px;
   height: 19px;
