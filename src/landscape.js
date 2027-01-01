@@ -1,5 +1,5 @@
 import * as T from "three";
-import { stoneTex, gardenGroundTex, woodTex } from "./textures.js";
+import { stonePBR, groundPBR, woodPBR, barkPBR } from "./textures.js";
 export const SPACING = 18,
   station = (i) => 10 + i * SPACING,
   side = (i) => (i % 2 ? -1 : 1);
@@ -9,24 +9,36 @@ const geo = {
   column: new T.CylinderGeometry(1, 1, 1, 8),
   pine: new T.ConeGeometry(1, 1, 7),
   gem: new T.IcosahedronGeometry(1, 0),
+  puff: new T.IcosahedronGeometry(1, 1),
   arch: new T.TorusGeometry(1, 0.032, 8, 32, Math.PI),
   ring: new T.CylinderGeometry(1, 1.15, 1, 16),
 };
 const materials = new Map();
-export function mat(color, lit = true, tex = null) {
-  const key = color + lit + (tex ? tex.uuid : "");
+export function mat(color, lit = true, pbr = null) {
+  const texId = pbr ? pbr.uuid || pbr.map?.uuid || "" : "";
+  const key = color + lit + texId;
   if (!materials.has(key)) {
     const isGold = color === "#c59d65" || color === "#c9a16d";
+    const isWater = color === "#16384a" || color === "#1b4459";
+    const map = pbr && pbr.isTexture ? pbr : pbr?.map || null;
+    const normalMap = pbr && !pbr.isTexture ? pbr.normalMap || null : null;
+    const roughnessMap = pbr && !pbr.isTexture ? pbr.roughnessMap || null : null;
+    const aoMap = pbr && !pbr.isTexture ? pbr.aoMap || null : null;
     materials.set(
       key,
       lit
         ? new T.MeshStandardMaterial({
             color,
-            map: tex,
-            roughness: isGold ? 0.24 : tex ? 0.66 : 0.78,
-            metalness: isGold ? 0.78 : tex ? 0.07 : 0.04,
-            envMapIntensity: isGold ? 1.25 : tex ? 0.85 : 0.65,
-            flatShading: !tex && !isGold,
+            map,
+            normalMap,
+            normalScale: normalMap ? new T.Vector2(0.85, 0.85) : undefined,
+            roughnessMap,
+            aoMap,
+            aoMapIntensity: aoMap ? 0.55 : undefined,
+            roughness: isGold ? 0.24 : isWater ? 0.08 : map ? 0.72 : 0.78,
+            metalness: isGold ? 0.78 : isWater ? 0.85 : map ? 0.06 : 0.04,
+            envMapIntensity: isGold ? 1.25 : isWater ? 1.55 : map ? 0.88 : 0.65,
+            flatShading: !map && !isGold && !isWater,
           })
         : new T.MeshBasicMaterial({ color, toneMapped: false }),
     );
@@ -50,7 +62,8 @@ function batches(group) {
     lit = true,
     tex = null,
   ) {
-    const key = [type, color, lit, tex ? tex.uuid : ""].join("|");
+    const texId = tex ? tex.uuid || tex.map?.uuid || "" : "";
+    const key = [type, color, lit, texId].join("|");
     if (!bins.has(key)) bins.set(key, { type, color, lit, tex, items: [] });
     obj.position.set(x, y, z);
     obj.scale.set(w, h, d);
@@ -109,13 +122,14 @@ export function landscape(scene, samples) {
   const root = new T.Group();
   scene.add(root);
   const chunks = new Map(),
-    sTex = stoneTex(),
-    wTex = woodTex();
+    sTex = stonePBR(),
+    wTex = woodPBR(),
+    bTex = barkPBR();
   let houses = [],
     cur = -100;
   const ground = new T.Mesh(
     new T.PlaneGeometry(240, 240),
-    mat("#8ea5bc", true, gardenGroundTex()),
+    mat("#8ea5bc", true, groundPBR()),
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.04;
@@ -126,14 +140,28 @@ export function landscape(scene, samples) {
   root.add(gardenGlow);
   const mountains = new T.Group();
   root.add(mountains);
+  const clouds = new T.Group();
+  root.add(clouds);
   {
     const mb = batches(mountains);
     let ms = 9021;
     const mrand = () =>
       (ms = (Math.imul(ms, 1664525) + 1013904223) >>> 0) / 4294967296;
-    for (let i = 0; i < 44; i++) {
-      const a = (i / 44) * Math.PI * 2 + (mrand() - 0.5) * 0.1,
-        rad = i % 2 ? 72 + mrand() * 14 : 92 + mrand() * 18,
+    // Near forested foothills (mid-ground 360° silhouette)
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2 + (mrand() - 0.5) * 0.14,
+        rad = 46 + mrand() * 14,
+        x = Math.cos(a) * rad,
+        z = Math.sin(a) * rad,
+        h = 9 + mrand() * 7,
+        w = h * (1.2 + mrand() * 0.5),
+        ry = mrand() * Math.PI;
+      mb.put("puff", i % 2 ? "#1b2e3d" : "#22384a", x, h * 0.25, z, w, h * 0.65, w, ry);
+    }
+    // Distant alpine peaks with snow caps
+    for (let i = 0; i < 48; i++) {
+      const a = (i / 48) * Math.PI * 2 + (mrand() - 0.5) * 0.1,
+        rad = i % 2 ? 74 + mrand() * 14 : 94 + mrand() * 18,
         x = Math.cos(a) * rad,
         z = Math.sin(a) * rad,
         h = i % 2 ? 18 + mrand() * 14 : 26 + mrand() * 18,
@@ -143,6 +171,34 @@ export function landscape(scene, samples) {
       mb.put("pine", "#9fb4c9", x, h * 0.72, z, w * 0.46, h * 0.46, w * 0.46, ry);
     }
     mb.finish();
+    // Soft moonlit night clouds drifting in 360° sky
+    const cloudMat = new T.MeshBasicMaterial({
+      color: "#385278",
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    });
+    const cloudInst = new T.InstancedMesh(geo.puff, cloudMat, 54);
+    const cObj = new T.Object3D();
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2 + mrand() * 0.2,
+        rad = 64 + mrand() * 28,
+        cx = Math.cos(a) * rad,
+        cz = Math.sin(a) * rad,
+        cy = 28 + mrand() * 10;
+      for (let p = 0; p < 3; p++) {
+        cObj.position.set(
+          cx + (p - 1) * 4.2,
+          cy + (p === 1 ? 0.9 : -0.3),
+          cz + (mrand() - 0.5) * 3.0,
+        );
+        cObj.scale.set(5.5 + mrand() * 3.5, 1.4 + mrand() * 0.8, 3.8 + mrand() * 2.5);
+        cObj.rotation.set(0, a, 0);
+        cObj.updateMatrix();
+        cloudInst.setMatrixAt(i * 3 + p, cObj.matrix);
+      }
+    }
+    clouds.add(cloudInst);
   }
   function makeChunk(idx) {
     const g = new T.Group(),
@@ -247,6 +303,35 @@ export function landscape(scene, samples) {
         );
       }
     }
+    // Reflective garden pond & romantic arched wooden bridge beyond the plaza
+    const pondX = gx + gsd * 6.1,
+      pondZ = gz;
+    put("ring", "#5a6875", pondX, 0.02, pondZ, 3.3, 0.07, 2.5, 0, 0, true, sTex);
+    put("ring", "#16384a", pondX, 0.055, pondZ, 2.95, 0.025, 2.2, 0, 0, true);
+    for (let r = 0; r < 14; r++) {
+      const ra = (r / 14) * Math.PI * 2;
+      put("gem", stones[r % 4], pondX + Math.cos(ra) * 3.05, 0.09, pondZ + Math.sin(ra) * 2.28, 0.34, 0.16, 0.28, ra);
+    }
+    for (let l = 0; l < 4; l++) {
+      const la = l * 1.55 + 0.4;
+      put("ring", "#245946", pondX + Math.cos(la) * 1.4, 0.075, pondZ + Math.sin(la) * 0.9, 0.22, 0.02, 0.22);
+      put("gem", l % 2 ? "#f6a9c6" : "#fff1d6", pondX + Math.cos(la) * 1.4, 0.11, pondZ + Math.sin(la) * 0.9, 0.08, 0.07, 0.08, 0, 0, false);
+    }
+    // Arched wooden bridge spanning the pond
+    for (let b = 0; b < 11; b++) {
+      const u = b / 10,
+        bx = pondX + (u - 0.5) * 4.4,
+        archY = 0.18 + Math.sin(u * Math.PI) * 0.58;
+      put("box", wood, bx, archY, pondZ, 0.36, 0.07, 1.32, 0, Math.cos(u * Math.PI) * 0.28, true, wTex);
+      if (b === 0 || b === 5 || b === 10) {
+        for (const rz of [-0.6, 0.6]) {
+          put("column", wood, bx, archY + 0.36, pondZ + rz, 0.045, 0.72, 0.045, 0, 0, true, wTex);
+          if (b === 5) put("gem", glow, bx, archY + 0.78, pondZ + rz, 0.09, 0.12, 0.09, 0, 0, false);
+        }
+      }
+    }
+    put("arch", gold, pondX, 0.72, pondZ - 0.6, 2.15, 0.42, 0.7, 0);
+    put("arch", gold, pondX, 0.72, pondZ + 0.6, 2.15, 0.42, 0.7, 0);
     // Roadside flower borders
     for (let i = 0; i < 12; i++) {
       const fs = s0 + i * 1.5,
@@ -256,26 +341,73 @@ export function landscape(scene, samples) {
       put("gem", "#204e3c", fx, 0.12, -fs, 0.38, 0.2, 0.38);
       put("gem", blooms[i % blooms.length], fx, 0.26, -fs, 0.12, 0.12, 0.12, 0, 0, false);
     }
-    for (let i = 0; i < 25; i++) {
+    const swayGroup = new T.Group();
+    g.add(swayGroup);
+    const swayBatch = batches(swayGroup);
+    const blossoms = ["#f4a8c4", "#f9c6d7", "#e889ad"];
+    for (let i = 0; i < 28; i++) {
       const s = s0 + rand() * 18,
         b = i % 2 ? -1 : 1,
-        off = b * (4.4 + rand() * 17);
+        off = b * (4.4 + rand() * 18);
       if (idx >= 0 && b === sd && Math.abs(s - st) < 5.7 && Math.abs(off) < 17)
         continue;
-      if (b === gsd && Math.abs(s - gs) < 5.4 && Math.abs(off) < 14)
+      if (b === gsd && Math.abs(s - gs) < 5.8 && Math.abs(off) < 19)
         continue;
       const x = roadX(s) + off,
-        h = 2.5 + rand() * 4.2;
-      put("column", wood, x, h * 0.2, -s, 0.1, h * 0.4, 0.1, 0, 0, true, wTex);
-      for (let j = 0; j < 4; j++) {
-        const w = h * (0.23 - j * 0.04),
-          ch = h * (0.46 - j * 0.04),
-          cy = h * (0.15 + j * 0.19) + ch / 2,
-          ry = rand() * 5;
-        put("pine", j % 2 ? "#25515c" : "#173f4d", x, cy, -s, w, ch, w, ry);
-        put("pine", j % 2 ? "#b0c5d6" : "#819fab", x, cy + ch * 0.12, -s, w * 0.78, ch * 0.79, w * 0.78, ry);
+        h = 2.6 + rand() * 4.2,
+        kind = i % 5;
+      if (kind === 0) {
+        // Cherry blossom tree with swaying pink canopy & fallen petals
+        const trunkH = h * 0.48;
+        put("column", "#5c4238", x, trunkH * 0.5, -s, 0.13, trunkH, 0.13, 0, 0, true, bTex);
+        for (let c = 0; c < 4; c++) {
+          const ca = (c / 4) * Math.PI * 2 + rand(),
+            cr = 0.42 + rand() * 0.35;
+          swayBatch.put(
+            "puff",
+            blossoms[c % blossoms.length],
+            x + Math.cos(ca) * cr,
+            trunkH + 0.55 + (c === 0 ? 0.35 : 0),
+            -s + Math.sin(ca) * cr,
+            0.95 + rand() * 0.35,
+            0.72 + rand() * 0.25,
+            0.95 + rand() * 0.35,
+            rand() * 3,
+          );
+        }
+        put("gem", "#f6bfd4", x + (rand() - 0.5) * 1.1, 0.03, -s + (rand() - 0.5) * 1.1, 0.16, 0.02, 0.16, 0, 0, false);
+      } else if (kind === 1) {
+        // Leafy nocturnal deciduous tree
+        const trunkH = h * 0.46;
+        put("column", "#4d3830", x, trunkH * 0.5, -s, 0.12, trunkH, 0.12, 0, 0, true, bTex);
+        for (let c = 0; c < 3; c++) {
+          swayBatch.put(
+            "puff",
+            c % 2 ? "#1d4b4a" : "#285e54",
+            x + (c - 1) * 0.45,
+            trunkH + 0.5 + (c === 1 ? 0.38 : 0),
+            -s + (rand() - 0.5) * 0.5,
+            0.92,
+            0.8,
+            0.92,
+            rand() * 3,
+          );
+        }
+      } else {
+        // Snow-dusted pine tree
+        put("column", wood, x, h * 0.2, -s, 0.1, h * 0.4, 0.1, 0, 0, true, bTex);
+        for (let j = 0; j < 4; j++) {
+          const w = h * (0.23 - j * 0.04),
+            ch = h * (0.46 - j * 0.04),
+            cy = h * (0.15 + j * 0.19) + ch / 2,
+            ry = rand() * 5;
+          put("pine", j % 2 ? "#25515c" : "#173f4d", x, cy, -s, w, ch, w, ry);
+          put("pine", j % 2 ? "#b0c5d6" : "#819fab", x, cy + ch * 0.12, -s, w * 0.78, ch * 0.79, w * 0.78, ry);
+        }
       }
     }
+    swayBatch.finish();
+    g.userData.sway = swayGroup;
     const wires = [];
     function wire(a, b) {
       for (let i = 0; i < 11; i++) {
@@ -392,9 +524,15 @@ export function landscape(scene, samples) {
       },
     };
   }
-  function update(pos) {
+  function update(pos, elapsed = 0) {
     ground.position.z = -pos;
     mountains.position.z = -pos;
+    clouds.position.z = -pos;
+    clouds.rotation.y = elapsed * 0.008;
+    for (const [k, v] of chunks) {
+      if (v.g?.userData?.sway)
+        v.g.userData.sway.rotation.z = Math.sin(elapsed * 1.15 + k * 1.3) * 0.011;
+    }
     const h = Math.floor((pos - 1) / SPACING);
     const nearIdx = Math.max(0, Math.round((pos - 10) / SPACING)),
       gs = station(nearIdx) - 1.5,

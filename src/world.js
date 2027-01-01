@@ -777,7 +777,7 @@ export function world(canvas, hooks) {
         }
       }
       if (state !== "memories" && state !== "lift") {
-        land.update(s);
+        land.update(s, elapsed);
         couplePos.set(roadX(s) + off, state === "metro" ? 0.18 : 0.069, -s);
         const sd = side(hi),
           turnBlend = T.MathUtils.smoothstep(sd * off, 1.35, 5.4),
