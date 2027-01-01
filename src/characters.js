@@ -1,28 +1,112 @@
 import * as T from "three";
 
+function makeFabricTex(baseHex, accentHex) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  g.fillStyle = baseHex;
+  g.fillRect(0, 0, 128, 128);
+  // Subtle woven wool/cashmere diagonal twill & soft fold shading
+  for (let y = 0; y < 128; y += 2) {
+    g.fillStyle = y % 4 === 0 ? "rgba(255,255,255,0.035)" : "rgba(0,0,0,0.04)";
+    g.fillRect(0, y, 128, 1);
+  }
+  for (let x = 0; x < 128; x += 4) {
+    g.fillStyle = accentHex;
+    g.globalAlpha = 0.05;
+    g.fillRect(x, 0, 1, 128);
+  }
+  g.globalAlpha = 1;
+  const tex = new T.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = T.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.colorSpace = T.SRGBColorSpace;
+  return tex;
+}
+
+function makeFabricBump() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  g.fillStyle = "#808080";
+  g.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 2) {
+    g.fillStyle = y % 4 === 0 ? "#969696" : "#6c6c6c";
+    g.fillRect(0, y, 128, 1);
+  }
+  // Subtle vertical garment drape folds
+  const grad = g.createLinearGradient(0, 0, 128, 0);
+  grad.addColorStop(0, "rgba(255,255,255,0.12)");
+  grad.addColorStop(0.25, "rgba(0,0,0,0.12)");
+  grad.addColorStop(0.5, "rgba(255,255,255,0.1)");
+  grad.addColorStop(0.75, "rgba(0,0,0,0.12)");
+  grad.addColorStop(1, "rgba(255,255,255,0.12)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  const tex = new T.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = T.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  return tex;
+}
+
 const mat = (c, extra = {}) =>
-  new T.MeshStandardMaterial({ color: c, roughness: 0.83, ...extra });
+  new T.MeshStandardMaterial({
+    color: c,
+    roughness: extra.roughness ?? 0.78,
+    metalness: extra.metalness ?? 0.04,
+    envMapIntensity: extra.envMapIntensity ?? 0.75,
+    ...extra,
+  });
 
 export function makeCouple() {
   const group = new T.Group(),
     rigs = [];
 
+  const fabricBump = makeFabricBump();
+  const maleCoatTex = makeFabricTex("#2d536b", "#497996");
+  const femaleCoatTex = makeFabricTex("#b86b68", "#d98f8b");
+  const scarfTex = makeFabricTex("#d8b998", "#fff0dc");
+
+  // Shared lightweight geometries
+  const sphereGeo = new T.SphereGeometry(1, 14, 12);
+  const boxGeo = new T.BoxGeometry(1, 1, 1);
+
   for (const [i, dir] of [
     [0, 1],
     [1, -1],
   ]) {
+    const isHer = i === 1;
     const root = new T.Group(),
       body = new T.Group();
-    root.position.x = -dir * 0.43;
+    root.position.x = -dir * 0.42;
     root.add(body);
     group.add(root);
 
-    const coat = mat(i ? "#b96d69" : "#35617b"),
-      trim = mat(i ? "#f5d3b7" : "#bf674f"),
-      skin = mat("#cf9067"),
-      hair = mat("#302328"),
-      boots = mat("#302a32"),
-      pants = mat(i ? "#584355" : "#2d364b"),
+    const coat = mat(isHer ? "#c77874" : "#345d78", {
+        map: isHer ? femaleCoatTex : maleCoatTex,
+        bumpMap: fabricBump,
+        bumpScale: 0.015,
+        roughness: 0.84,
+      }),
+      trim = mat(isHer ? "#f2d8bf" : "#be6850", {
+        map: scarfTex,
+        roughness: 0.86,
+      }),
+      skin = new T.MeshPhysicalMaterial({
+        color: "#d4956c",
+        roughness: 0.56,
+        metalness: 0.0,
+        clearcoat: 0.06,
+        clearcoatRoughness: 0.7,
+        sheen: 0.25,
+        sheenColor: new T.Color("#ffb899"),
+        envMapIntensity: 0.65,
+      }),
+      hair = mat("#2b1e23", { roughness: 0.68, envMapIntensity: 0.8 }),
+      boots = mat("#272128", { roughness: 0.42, metalness: 0.12, envMapIntensity: 0.9 }),
+      sole = mat("#161318", { roughness: 0.85 }),
+      pants = mat(isHer ? "#4b3949" : "#252f42", { roughness: 0.82 }),
+      buttonMat = mat("#d6b274", { metalness: 0.75, roughness: 0.28 }),
       blushMat = new T.MeshBasicMaterial({
         color: "#f2859a",
         transparent: true,
@@ -30,159 +114,232 @@ export function makeCouple() {
       });
 
     const ell = (p, m, x, y, z, a, b, c) => {
-      const o = new T.Mesh(new T.SphereGeometry(1, 12, 10), m);
+      const o = new T.Mesh(sphereGeo, m);
       o.position.set(x, y, z);
       o.scale.set(a, b, c);
       p.add(o);
       return o;
     };
+
     const tube = (p, m, start, end, r, top = r) => {
       const a = new T.Vector3(...start),
         b = new T.Vector3(...end),
         v = b.clone().sub(a);
-      const o = new T.Mesh(
-        new T.CylinderGeometry(top, r, v.length(), 12),
-        m,
-      );
+      const o = new T.Mesh(new T.CylinderGeometry(top, r, v.length(), 12), m);
       o.position.copy(a.add(b).multiplyScalar(0.5));
       o.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), v.normalize());
       p.add(o);
       return o;
     };
 
+    // Detailed articulated legs (hip -> thigh -> knee -> calf -> boot)
     const legs = [];
     for (const side of [-1, 1]) {
-      const pivot = new T.Group();
-      pivot.position.set(side * 0.118, 0.69, 0);
-      body.add(pivot);
-      tube(pivot, pants, [0, -0.53, 0], [0, 0, 0], 0.08, 0.102);
-      ell(pivot, boots, 0, -0.55, -0.034, 0.105, 0.119, 0.146);
-      legs.push(pivot);
+      const hipPivot = new T.Group();
+      hipPivot.position.set(side * (isHer ? 0.095 : 0.105), 0.78, 0);
+      body.add(hipPivot);
+      tube(hipPivot, pants, [0, -0.36, 0], [0, 0, 0], 0.068, 0.088);
+
+      const kneePivot = new T.Group();
+      kneePivot.position.set(0, -0.36, 0);
+      hipPivot.add(kneePivot);
+      ell(kneePivot, pants, 0, 0, 0, 0.068, 0.065, 0.068);
+      tube(kneePivot, pants, [0, -0.35, 0], [0, 0, 0], 0.056, 0.068);
+
+      // Sculpted boot with cuff, upper, toe box, and sole
+      tube(kneePivot, boots, [0, -0.38, 0], [0, -0.24, 0], 0.066, 0.062);
+      ell(kneePivot, boots, 0, -0.39, -0.045, 0.068, 0.046, 0.115);
+      const bootSole = new T.Mesh(boxGeo, sole);
+      bootSole.position.set(0, -0.425, -0.042);
+      bootSole.scale.set(0.125, 0.024, 0.22);
+      kneePivot.add(bootSole);
+
+      legs.push({ hip: hipPivot, knee: kneePivot });
     }
 
-    tube(body, coat, [0, 0.63, 0], [0, 1.27, 0], i ? 0.33 : 0.295, 0.249);
-    ell(body, coat, 0, 1.25, 0, 0.27, 0.155, 0.226);
-    tube(body, trim, [0, 1.29, 0], [0, 1.4, 0], 0.216, 0.2);
-    tube(
-      body,
-      trim,
-      [dir * -0.115, 1.18, 0.214],
-      [dir * -0.115, 1.18, 0.214],
-      0.068,
-      0.068,
-    );
+    // Tailored adult torso & coat with subtle waist cinch, flared coat skirt, lapels & buttons
+    const chest = new T.Group();
+    chest.position.set(0, 0.78, 0);
+    body.add(chest);
 
-    // Head pivot for natural tilts & nods during proposal and kiss
+    // Coat lower skirt
+    tube(chest, coat, [0, -0.14, 0], [0, 0.16, 0], isHer ? 0.235 : 0.205, isHer ? 0.165 : 0.18);
+    // Waist belt / cinch
+    tube(chest, isHer ? trim : boots, [0, 0.15, 0], [0, 0.19, 0], isHer ? 0.168 : 0.183, isHer ? 0.168 : 0.183);
+    // Upper torso / tapered shoulders (no flat cylinder rim)
+    tube(chest, coat, [0, 0.18, 0], [0, 0.54, 0], isHer ? 0.165 : 0.182, isHer ? 0.138 : 0.155);
+    ell(chest, coat, 0, 0.51, 0, isHer ? 0.205 : 0.235, 0.095, 0.145);
+
+    // Coat buttons down front (-Z)
+    for (const by of [0.06, 0.22, 0.36]) {
+      ell(chest, buttonMat, 0, by, -0.182, 0.014, 0.014, 0.008);
+    }
+
+    // Cozy layered scarf around neck
+    tube(chest, trim, [0, 0.52, 0], [0, 0.64, 0], 0.138, 0.125);
+    tube(chest, trim, [dir * -0.07, 0.54, -0.11], [dir * -0.09, 0.32, -0.16], 0.042, 0.036);
+
+    // Neck + Head pivot with sculpted face, blinking eyelids, layered hair
     const head = new T.Group();
-    head.position.set(0, 1.42, 0);
-    body.add(head);
-    ell(head, skin, 0, 0.15, -0.008, 0.234, 0.27, 0.219);
-    ell(head, hair, 0, 0.27, 0.025, 0.247, 0.185, 0.228);
-    if (i) {
-      ell(head, hair, 0, 0.04, 0.113, 0.243, 0.27, 0.156);
-      ell(head, hair, 0.14, 0.26, 0.18, 0.139, 0.145, 0.134);
-      ell(head, trim, 0.155, 0.21, 0.241, 0.09, 0.046, 0.035);
+    head.position.set(0, 0.66, 0);
+    chest.add(head);
+
+    // Neck
+    tube(head, skin, [0, -0.03, 0], [0, 0.08, 0], 0.058, 0.054);
+    // Cranium & jaw
+    ell(head, skin, 0, 0.18, -0.005, 0.138, 0.162, 0.136);
+    ell(head, skin, 0, 0.105, -0.025, 0.108, 0.09, 0.108);
+    // Refined nose
+    ell(head, skin, 0, 0.165, -0.138, 0.014, 0.021, 0.017);
+
+    if (isHer) {
+      // Layered hair crown, bangs, flowing side locks & low romantic bun
+      ell(head, hair, 0, 0.23, 0.015, 0.146, 0.132, 0.146);
+      ell(head, hair, -0.062, 0.242, -0.086, 0.082, 0.058, 0.062);
+      ell(head, hair, 0.062, 0.242, -0.086, 0.082, 0.058, 0.062);
+      ell(head, hair, 0, 0.1, 0.085, 0.135, 0.175, 0.092);
+      ell(head, hair, -0.102, 0.125, 0.02, 0.048, 0.155, 0.068);
+      ell(head, hair, 0.102, 0.125, 0.02, 0.048, 0.155, 0.068);
+      ell(head, hair, 0.078, 0.17, 0.118, 0.074, 0.078, 0.074);
+      ell(head, trim, 0.078, 0.16, 0.124, 0.082, 0.028, 0.028);
     } else {
-      ell(head, trim, 0, 0.36, 0.016, 0.252, 0.164, 0.24);
-      tube(head, trim, [0, 0.254, 0.017], [0, 0.328, 0.017], 0.251, 0.248);
-      ell(head, trim, 0.03, 0.512, 0.022, 0.067, 0.062, 0.067);
+      // Textured dark hair + stylish knit beanie
+      ell(head, hair, 0, 0.225, 0.015, 0.144, 0.115, 0.144);
+      ell(head, hair, 0, 0.215, -0.095, 0.115, 0.048, 0.055);
+      ell(head, trim, 0, 0.285, 0.012, 0.148, 0.105, 0.146);
+      tube(head, trim, [0, 0.225, 0.012], [0, 0.275, 0.012], 0.149, 0.147);
+      ell(head, trim, 0.01, 0.388, 0.015, 0.04, 0.036, 0.04);
     }
 
     const eyes = [];
+    const eyelids = [];
     const blushes = [];
+    const scleraMat = new T.MeshBasicMaterial({ color: "#f8f4ef" });
+    const catchMat = new T.MeshBasicMaterial({ color: "#ffffff" });
     for (const side of [-1, 1]) {
-      ell(head, skin, side * 0.226, 0.12, 0, 0.041, 0.059, 0.04);
-      eyes.push(
-        ell(head, hair, side * 0.084, 0.17, -0.207, 0.02, 0.023, 0.012),
-      );
+      // Ears
+      ell(head, skin, side * 0.135, 0.165, 0.0, 0.022, 0.036, 0.02);
+      // Eyebrows
+      const brow = ell(head, hair, side * 0.052, 0.218, -0.126, 0.026, 0.006, 0.008);
+      brow.rotation.z = side * -0.08;
+      // Sclera + Iris + Catchlight
+      ell(head, scleraMat, side * 0.052, 0.185, -0.127, 0.018, 0.016, 0.008);
+      const iris = ell(head, hair, side * 0.052, 0.185, -0.131, 0.012, 0.014, 0.007);
+      eyes.push(iris);
+      ell(head, catchMat, side * 0.056, 0.19, -0.136, 0.0038, 0.0038, 0.003);
+      // Upper eyelid for natural blinking & kiss eyes-closed
+      const lid = ell(head, skin, side * 0.052, 0.194, -0.131, 0.02, 0.016, 0.01);
+      lid.scale.y = 0.002;
+      eyelids.push(lid);
+      // Soft cheek blush
       blushes.push(
-        ell(head, blushMat, side * 0.128, 0.11, -0.185, 0.046, 0.028, 0.018),
+        ell(head, blushMat, side * 0.082, 0.142, -0.118, 0.03, 0.018, 0.012),
       );
     }
+
     // Gentle warm smile arc on front of face (-Z)
     const smile = new T.Mesh(
-      new T.TorusGeometry(0.05, 0.0085, 6, 16, Math.PI),
-      new T.MeshBasicMaterial({ color: "#7a393c" }),
+      new T.TorusGeometry(0.028, 0.005, 6, 16, Math.PI),
+      new T.MeshBasicMaterial({ color: "#8a4245" }),
     );
-    smile.position.set(0, 0.08, -0.22);
+    smile.position.set(0, 0.125, -0.136);
     smile.rotation.z = Math.PI;
     head.add(smile);
 
-    // Outer arm pivot
-    const outer = new T.Group();
-    outer.position.set(-dir * 0.235, 1.27, 0);
-    body.add(outer);
-    tube(outer, coat, [0, 0, 0], [-dir * 0.09, -0.48, 0], 0.109, 0.083);
-    ell(outer, skin, -dir * 0.09, -0.5, 0, 0.078, 0.094, 0.076);
+    // Helper to build articulated arm (upper -> elbow -> forearm -> detailed hand w/ thumb & fingers)
+    function makeArm(xOff, sideSign) {
+      const shoulder = new T.Group();
+      shoulder.position.set(xOff, 0.52, 0);
+      chest.add(shoulder);
 
-    // Inner arm pivot (for holding hands, ring box, mouth/heart reaction, cheek/waist embrace)
-    const inner = new T.Group();
-    inner.position.set(dir * 0.225, 1.28, 0);
-    body.add(inner);
-    tube(inner, coat, [0, 0, 0], [dir * 0.12, -0.27, 0], 0.102, 0.082);
-    tube(
-      inner,
-      coat,
-      [dir * 0.12, -0.26, 0],
-      [dir * 0.19, -0.41, -0.02],
-      0.084,
-      0.068,
-    );
-    ell(inner, skin, dir * 0.2, -0.42, -0.02, 0.074, 0.074, 0.069);
+      tube(shoulder, coat, [0, 0, 0], [sideSign * 0.045, -0.25, 0], 0.058, 0.068);
+      const elbow = new T.Group();
+      elbow.position.set(sideSign * 0.045, -0.25, 0);
+      shoulder.add(elbow);
+      ell(elbow, coat, 0, 0, 0, 0.058, 0.055, 0.058);
+      tube(elbow, coat, [0, 0, 0], [sideSign * 0.025, -0.22, -0.02], 0.046, 0.056);
+
+      // Detailed hand with palm, thumb & 4 fingers
+      const hand = new T.Group();
+      hand.position.set(sideSign * 0.025, -0.24, -0.025);
+      elbow.add(hand);
+      ell(hand, skin, 0, -0.025, 0, 0.034, 0.04, 0.024);
+      // Thumb
+      ell(hand, skin, -sideSign * 0.024, -0.02, -0.018, 0.011, 0.022, 0.011);
+      // Fingers
+      for (let f = 0; f < 4; f++) {
+        ell(
+          hand,
+          skin,
+          (f - 1.5) * 0.013,
+          -0.064,
+          -0.004,
+          0.0085,
+          0.024,
+          0.009,
+        );
+      }
+      return { shoulder, elbow, hand };
+    }
+
+    const outerArm = makeArm(-dir * (isHer ? 0.195 : 0.225), -dir);
+    const innerArm = makeArm(dir * (isHer ? 0.195 : 0.225), dir);
 
     // Open velvet ring box held by the guy (i === 0) during proposal
     let ringBox = null;
     let ringBoxLight = null;
-    if (i === 0) {
+    if (!isHer) {
       ringBox = new T.Group();
-      ringBox.position.set(dir * 0.22, -0.44, -0.1);
+      ringBox.position.set(dir * 0.02, -0.07, -0.07);
       ringBox.visible = false;
-      inner.add(ringBox);
+      innerArm.hand.add(ringBox);
 
       const velvet = mat("#4d1323", { roughness: 0.65 });
       const cushion = mat("#f6e7dc", { roughness: 0.9 });
-      const base = new T.Mesh(new T.BoxGeometry(0.18, 0.085, 0.16), velvet);
+      const base = new T.Mesh(new T.BoxGeometry(0.16, 0.075, 0.14), velvet);
       ringBox.add(base);
-      const pad = new T.Mesh(new T.BoxGeometry(0.15, 0.025, 0.13), cushion);
-      pad.position.y = 0.042;
+      const pad = new T.Mesh(new T.BoxGeometry(0.13, 0.022, 0.115), cushion);
+      pad.position.y = 0.038;
       ringBox.add(pad);
       // Hinged open lid
-      const lid = new T.Mesh(new T.BoxGeometry(0.18, 0.065, 0.16), velvet);
-      lid.position.set(0, 0.1, 0.078);
+      const lid = new T.Mesh(new T.BoxGeometry(0.16, 0.058, 0.14), velvet);
+      lid.position.set(0, 0.09, 0.068);
       lid.rotation.x = -1.18;
       ringBox.add(lid);
       // Sparkling gold engagement ring inside
       const rBand = new T.Mesh(
-        new T.TorusGeometry(0.042, 0.01, 10, 28),
+        new T.TorusGeometry(0.038, 0.009, 10, 28),
         new T.MeshStandardMaterial({
           color: "#ffe196",
-          metalness: 0.9,
+          metalness: 0.92,
           roughness: 0.14,
           emissive: "#d48a28",
-          emissiveIntensity: 0.85,
+          emissiveIntensity: 0.9,
         }),
       );
-      rBand.position.set(0, 0.072, 0);
+      rBand.position.set(0, 0.065, 0);
       ringBox.add(rBand);
       const rGem = new T.Mesh(
-        new T.OctahedronGeometry(0.024, 0),
-        new T.MeshBasicMaterial({ color: "#f2fdff" }),
+        new T.OctahedronGeometry(0.022, 0),
+        new T.MeshBasicMaterial({ color: "#f2fdff", toneMapped: false }),
       );
-      rGem.position.set(0, 0.12, 0);
+      rGem.position.set(0, 0.108, 0);
       ringBox.add(rGem);
       ringBoxLight = new T.PointLight("#ffe4ad", 0, 2.8, 1.8);
-      ringBoxLight.position.set(0, 0.22, -0.04);
+      ringBoxLight.position.set(0, 0.2, -0.04);
       ringBox.add(ringBoxLight);
     }
 
     rigs.push({
       root,
       body,
+      chest,
       head,
-      outer,
-      inner,
+      outerArm,
+      innerArm,
       legs,
       eyes,
+      eyelids,
       blushes,
       blushMat,
       smile,
@@ -190,6 +347,8 @@ export function makeCouple() {
       ringBoxLight,
       phase: i * 1.05,
       dir,
+      nextBlink: 1.8 + i * 1.4,
+      blinkProg: 0,
     });
   }
 
@@ -201,50 +360,63 @@ export function makeCouple() {
     update(t, walk, dt, pose = "walk", accepted = false) {
       const targetProp = pose === "proposal" ? 1 : 0;
       const targetKiss = pose === "kiss" ? 1 : 0;
-      propAmt = T.MathUtils.lerp(propAmt, targetProp, 1 - Math.exp(-dt * 2.6));
-      kissAmt = T.MathUtils.lerp(kissAmt, targetKiss, 1 - Math.exp(-dt * 2.0));
+      propAmt = T.MathUtils.lerp(propAmt, targetProp, 1 - Math.exp(-dt * 2.8));
+      kissAmt = T.MathUtils.lerp(kissAmt, targetKiss, 1 - Math.exp(-dt * 2.2));
 
       for (let idx = 0; idx < rigs.length; idx++) {
-        const r = rigs[idx],
-          swing = Math.sin(t * 8 + r.phase) * walk;
+        const r = rigs[idx];
+        const swing = Math.sin(t * 7.6 + r.phase) * walk;
+        const breath = Math.sin(t * 2.1 + idx * 0.7);
 
-        // Smooth blush & eyes state
+        // Natural periodic blinking
+        if (t > r.nextBlink) {
+          r.blinkProg += dt * 7.5;
+          if (r.blinkProg >= Math.PI) {
+            r.blinkProg = 0;
+            r.nextBlink = t + 2.8 + Math.random() * 2.4;
+          }
+        }
+        const blinkAmt = r.blinkProg > 0 ? Math.sin(r.blinkProg) : 0;
+        const eyesClosed = pose === "kiss" && kissAmt > 0.48;
+        const lidScale = eyesClosed ? 0.019 : 0.002 + blinkAmt * 0.017;
+        for (const lid of r.eyelids) {
+          lid.scale.y = T.MathUtils.lerp(lid.scale.y, lidScale, 1 - Math.exp(-dt * 16));
+        }
+
+        // Smooth blush & smile expression
         const blushTarget =
           pose === "proposal"
             ? accepted
-              ? 0.58
-              : 0.42
+              ? 0.56
+              : 0.4
             : pose === "kiss"
               ? 0.5
-              : 0;
+              : 0.12;
         r.blushMat.opacity = T.MathUtils.lerp(
           r.blushMat.opacity,
           blushTarget,
           1 - Math.exp(-dt * 4),
         );
-        const eyesClosed = pose === "kiss" && kissAmt > 0.48;
-        for (const e of r.eyes) {
-          e.scale.y = T.MathUtils.lerp(
-            e.scale.y,
-            eyesClosed ? 0.005 : 0.023,
-            1 - Math.exp(-dt * 8),
-          );
-        }
         r.smile.scale.setScalar(
-          pose === "proposal" && idx === 1 ? (accepted ? 1.25 : 1.08) : 0.92,
+          pose === "proposal" && idx === 1 ? (accepted ? 1.25 : 1.08) : 0.95,
         );
 
-        // Reset ring box by default
+        // Subtle chest breathing
+        r.chest.scale.set(
+          1 + breath * 0.008,
+          1 + breath * 0.006,
+          1 + breath * 0.01,
+        );
+
         if (r.ringBox) {
           r.ringBox.visible = propAmt > 0.15;
           r.ringBoxLight.intensity = r.ringBox.visible
-            ? (1.6 + Math.sin(t * 4) * 0.4) * propAmt
+            ? (1.7 + Math.sin(t * 4) * 0.4) * propAmt
             : 0;
         }
 
         if (pose === "proposal") {
           const u = propAmt;
-          const breath = Math.sin(t * 2.2 + idx * 0.6) * 0.012;
           if (idx === 0) {
             // Him: drops gracefully onto one knee facing her (+X)
             r.root.position.x = T.MathUtils.lerp(r.root.position.x, -0.58, 1 - Math.exp(-dt * 4));
@@ -254,27 +426,27 @@ export function makeCouple() {
               -Math.PI / 2,
               1 - Math.exp(-dt * 5),
             );
-            r.body.position.y = -0.34 * u + breath * 0.6;
-            r.body.rotation.x = -0.1 * u;
+            r.body.position.y = -0.34 * u + breath * 0.007;
+            r.body.rotation.x = -0.08 * u;
             r.body.rotation.z = 0;
-            // Front leg bent forward (+X swings down leg toward -Z front), back leg bent behind
-            r.legs[0].rotation.x = 1.15 * u;
-            r.legs[1].rotation.x = -1.05 * u;
+            // Articulated kneeling: front thigh forward + knee bent down; back thigh back + knee bent
+            r.legs[0].hip.rotation.x = 1.22 * u;
+            r.legs[0].knee.rotation.x = -1.25 * u;
+            r.legs[1].hip.rotation.x = -0.78 * u;
+            r.legs[1].knee.rotation.x = -0.82 * u;
             // Head looks lovingly up at her
             r.head.rotation.x = 0.28 * u + Math.sin(t * 1.6) * 0.02;
+            r.head.rotation.y = 0;
             r.head.rotation.z = 0.04 * u;
             // Inner arm holds open glowing ring box forward (+X) & up toward her
-            r.inner.rotation.x = 1.32 * u;
-            r.inner.rotation.z = -0.14 * u;
-            r.inner.rotation.y = 0.08 * u;
+            r.innerArm.shoulder.rotation.set(1.22 * u, 0.08 * u, -0.14 * u);
+            r.innerArm.elbow.rotation.set(0.24 * u, 0, 0);
             // Outer arm gently rests near knee/heart for balance
-            r.outer.rotation.x = 0.45 * u;
-            r.outer.rotation.z = 0.16 * u;
+            r.outerArm.shoulder.rotation.set(0.45 * u, 0, 0.16 * u);
+            r.outerArm.elbow.rotation.set(0.22 * u, 0, 0);
             if (r.ringBox) {
-              // Counter-rotate to keep ring box upright facing her
-              r.ringBox.rotation.x = -1.24 * u;
+              r.ringBox.rotation.x = -1.42 * u;
               r.ringBox.rotation.y = 0.1;
-              r.ringBox.position.set(r.dir * 0.16, -0.45, -0.09);
             }
           } else {
             // Her: steps slightly closer, both hands raised forward (+X) near mouth/heart
@@ -294,95 +466,95 @@ export function makeCouple() {
               Math.PI / 2,
               1 - Math.exp(-dt * 5),
             );
-            const hop = accepted ? Math.abs(Math.sin(t * 4.2)) * 0.032 : 0;
-            r.body.position.y = breath + hop;
-            r.body.rotation.x = -0.06 * u;
-            r.body.rotation.z = Math.sin(t * 1.9) * 0.025;
-            r.legs[0].rotation.x = 0.1 * u;
-            r.legs[1].rotation.x = -0.1 * u;
+            const hop = accepted ? Math.abs(Math.sin(t * 4.2)) * 0.028 : 0;
+            r.body.position.y = breath * 0.008 + hop;
+            r.body.rotation.x = -0.05 * u;
+            r.body.rotation.z = Math.sin(t * 1.9) * 0.02;
+            r.legs[0].hip.rotation.x = 0.08 * u;
+            r.legs[0].knee.rotation.x = -0.08 * u;
+            r.legs[1].hip.rotation.x = -0.08 * u;
+            r.legs[1].knee.rotation.x = 0;
             // Looks gently down toward him
-            r.head.rotation.x = -0.22 * u + (accepted ? Math.sin(t * 5) * 0.05 : 0);
-            r.head.rotation.z = 0.06 * u;
-            // Both arms swing FORWARD (+X) and inward near her mouth/heart
-            r.inner.rotation.x = 1.48 * u;
-            r.inner.rotation.z = 0.48 * u;
-            r.inner.rotation.y = -0.14 * u;
-            r.outer.rotation.x = 1.42 * u;
-            r.outer.rotation.z = -0.44 * u;
+            r.head.rotation.x = -0.22 * u + (accepted ? Math.sin(t * 5) * 0.04 : 0);
+            r.head.rotation.y = 0;
+            r.head.rotation.z = 0.05 * u;
+            // Both arms swing forward and bend strongly at elbows up near her mouth/heart
+            r.innerArm.shoulder.rotation.set(0.92 * u, -0.16 * u, 0.28 * u);
+            r.innerArm.elbow.rotation.set(1.42 * u, 0, 0);
+            r.outerArm.shoulder.rotation.set(0.88 * u, 0, -0.26 * u);
+            r.outerArm.elbow.rotation.set(1.38 * u, 0, 0);
           }
         } else if (pose === "kiss") {
           const u = kissAmt;
-          const sway = Math.sin(t * 1.15) * 0.02 * u;
-          // Step close together without clipping coats/heads
-          const sep = T.MathUtils.lerp(0.45, 0.36, u);
+          const sway = Math.sin(t * 1.15) * 0.015 * u;
+          const sep = T.MathUtils.lerp(0.4, 0.2, u);
           r.root.position.x = T.MathUtils.lerp(
             r.root.position.x,
             -r.dir * sep,
             1 - Math.exp(-dt * 3),
           );
-          r.root.position.z = T.MathUtils.lerp(
-            r.root.position.z,
-            0,
-            1 - Math.exp(-dt * 3),
-          );
+          r.root.position.z = T.MathUtils.lerp(r.root.position.z, 0, 1 - Math.exp(-dt * 3));
           r.root.rotation.y = T.MathUtils.lerp(
             r.root.rotation.y,
             idx === 0 ? -Math.PI / 2 : Math.PI / 2,
             1 - Math.exp(-dt * 4),
           );
-          r.body.position.y = Math.sin(t * 1.5 + idx) * 0.006;
-          // Gentle lean toward each other
-          r.body.rotation.x = -0.09 * u;
+          r.body.position.y = Math.sin(t * 1.5 + idx) * 0.004;
+          r.body.rotation.x = -0.14 * u;
           r.body.rotation.z = sway;
-          r.legs[0].rotation.x = 0.04 * u;
-          r.legs[1].rotation.x = -0.04 * u;
-          // Opposite head tilts so kiss looks sweet & natural without nose clipping
+          r.legs[0].hip.rotation.x = 0.04 * u;
+          r.legs[0].knee.rotation.x = -0.04 * u;
+          r.legs[1].hip.rotation.x = -0.04 * u;
+          r.legs[1].knee.rotation.x = 0;
           if (idx === 0) {
-            r.head.rotation.x = -0.06 * u;
-            r.head.rotation.z = 0.16 * u;
-            // Arms reach FORWARD (+X) around her waist/back
-            r.inner.rotation.x = 1.05 * u;
-            r.inner.rotation.z = -0.32 * u;
-            r.inner.rotation.y = 0.18 * u;
-            r.outer.rotation.x = 1.15 * u;
-            r.outer.rotation.z = 0.3 * u;
+            r.head.rotation.x = -0.05 * u;
+            r.head.rotation.y = 0;
+            r.head.rotation.z = 0.14 * u;
+            // His arms wrap around her waist/back
+            r.innerArm.shoulder.rotation.set(0.92 * u, 0.22 * u, -0.34 * u);
+            r.innerArm.elbow.rotation.set(0.88 * u, 0, 0);
+            r.outerArm.shoulder.rotation.set(0.98 * u, -0.12 * u, 0.32 * u);
+            r.outerArm.elbow.rotation.set(0.84 * u, 0, 0);
           } else {
-            r.head.rotation.x = 0.08 * u;
-            r.head.rotation.z = -0.16 * u;
-            // Her inner hand gently lifts FORWARD (+X) to his cheek/neck, outer rests on his shoulder
-            r.inner.rotation.x = 1.72 * u;
-            r.inner.rotation.z = 0.32 * u;
-            r.inner.rotation.y = -0.15 * u;
-            r.outer.rotation.x = 1.25 * u;
-            r.outer.rotation.z = -0.28 * u;
+            r.head.rotation.x = 0.07 * u;
+            r.head.rotation.y = 0;
+            r.head.rotation.z = -0.14 * u;
+            // Her inner hand gently lifts to his cheek/neck, outer wraps his shoulder
+            r.innerArm.shoulder.rotation.set(1.52 * u, -0.22 * u, 0.32 * u);
+            r.innerArm.elbow.rotation.set(1.05 * u, 0, 0);
+            r.outerArm.shoulder.rotation.set(1.18 * u, 0.12 * u, -0.3 * u);
+            r.outerArm.elbow.rotation.set(0.82 * u, 0, 0);
           }
         } else {
-          // Default walking / idle pose
+          // Default walking together & holding hands
           r.root.position.x = T.MathUtils.lerp(
             r.root.position.x,
-            -r.dir * 0.43,
+            -r.dir * 0.36,
             1 - Math.exp(-dt * 5),
           );
-          r.root.position.z = T.MathUtils.lerp(
-            r.root.position.z,
-            0,
-            1 - Math.exp(-dt * 5),
-          );
-          r.root.rotation.y = T.MathUtils.lerp(
-            r.root.rotation.y,
-            0,
-            1 - Math.exp(-dt * 6),
-          );
-          r.body.rotation.x = 0;
+          r.root.position.z = T.MathUtils.lerp(r.root.position.z, 0, 1 - Math.exp(-dt * 5));
+          r.root.rotation.y = T.MathUtils.lerp(r.root.rotation.y, 0, 1 - Math.exp(-dt * 6));
+          r.body.rotation.x = -0.02 * walk;
           r.body.rotation.z = 0;
-          r.head.rotation.set(0, 0, 0);
+          // Subtle affectionate glance toward each other while idle
+          const lookEachOther = (1 - walk) * r.dir * 0.12 * Math.max(0, Math.sin(t * 0.45));
+          r.head.rotation.set(breath * 0.015, lookEachOther, 0);
           r.body.position.y =
-            0.013 * Math.sin(t * 1.9) + Math.abs(swing) * 0.043;
-          r.legs[0].rotation.x = swing * 0.62;
-          r.legs[1].rotation.x = -swing * 0.62;
-          r.outer.rotation.x = -swing * 0.39;
-          r.outer.rotation.z = 0;
-          r.inner.rotation.set(0, 0, 0);
+            0.01 * Math.sin(t * 1.9) + Math.abs(swing) * 0.036;
+
+          // Articulated leg & knee stride
+          r.legs[0].hip.rotation.x = swing * 0.56;
+          r.legs[0].knee.rotation.x = -Math.max(0, -swing) * 0.48;
+          r.legs[1].hip.rotation.x = -swing * 0.56;
+          r.legs[1].knee.rotation.x = -Math.max(0, swing) * 0.48;
+
+          // Outer arm swings naturally with elbow bend
+          r.outerArm.shoulder.rotation.set(-swing * 0.36, 0, 0);
+          r.outerArm.elbow.rotation.set(0.18 + Math.max(0, -swing) * 0.22, 0, 0);
+
+          // Inner arms reach INWARD (+r.dir) so their hands meet and hold together
+          r.innerArm.shoulder.rotation.set(0.18 + swing * 0.06, 0, r.dir * 0.36);
+          r.innerArm.elbow.rotation.set(0.28, 0, 0);
         }
 
         if (r.mixer) {
