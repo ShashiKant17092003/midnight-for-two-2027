@@ -19,6 +19,7 @@ export function mat(color, lit = true, pbr = null) {
   const key = color + lit + texId;
   if (!materials.has(key)) {
     const isGold = color === "#c59d65" || color === "#c9a16d";
+    const isIron = color === "#20262e" || color === "#28303b";
     const isWater = color === "#16384a" || color === "#1b4459";
     const map = pbr && pbr.isTexture ? pbr : pbr?.map || null;
     const normalMap = pbr && !pbr.isTexture ? pbr.normalMap || null : null;
@@ -35,10 +36,10 @@ export function mat(color, lit = true, pbr = null) {
             roughnessMap,
             aoMap,
             aoMapIntensity: aoMap ? 0.55 : undefined,
-            roughness: isGold ? 0.24 : isWater ? 0.08 : map ? 0.72 : 0.78,
-            metalness: isGold ? 0.78 : isWater ? 0.85 : map ? 0.06 : 0.04,
-            envMapIntensity: isGold ? 1.25 : isWater ? 1.55 : map ? 0.88 : 0.65,
-            flatShading: !map && !isGold && !isWater,
+            roughness: isGold ? 0.24 : isIron ? 0.34 : isWater ? 0.08 : map ? 0.72 : 0.78,
+            metalness: isGold ? 0.78 : isIron ? 0.72 : isWater ? 0.85 : map ? 0.06 : 0.04,
+            envMapIntensity: isGold ? 1.25 : isIron ? 1.15 : isWater ? 1.55 : map ? 0.88 : 0.65,
+            flatShading: !map && !isGold && !isIron && !isWater,
           })
         : new T.MeshBasicMaterial({ color, toneMapped: false }),
     );
@@ -443,13 +444,29 @@ export function landscape(scene, samples) {
       const h = houses[idx];
       for (let j = 0; j < 16; j++)
         for (let k = -1; k <= 1; k++)
-          put("box", stones[(j + k + 4) % 4], rx + sd * (2 + j * 0.54), 0.035, -st + k * 0.66, 0.53, 0.08, 0.62);
+          put("box", stones[(j + k + 4) % 4], rx + sd * (2 + j * 0.54), 0.035, -st + k * 0.66, 0.53, 0.08, 0.62, 0, 0, true, sTex);
       const gx = rx + sd * 7;
+      const iron = "#20262e";
       for (const k of [-1, 1]) {
-        put("box", "#4e6575", gx, 1.56, -st + k * 1.51, 0.44, 3.1, 0.44);
-        put("gem", glow, gx, 3.36, -st + k * 1.51, 0.16, 0.23, 0.16, 0, 0, false);
+        const pz = -st + k * 1.54;
+        // Carved stone plinth, shaft & capital
+        put("box", "#607382", gx, 0.18, pz, 0.64, 0.36, 0.64, 0, 0, true, sTex);
+        put("box", "#4e6575", gx, 1.58, pz, 0.46, 2.52, 0.46, 0, 0, true, sTex);
+        put("box", "#6f8291", gx, 2.95, pz, 0.58, 0.24, 0.58, 0, 0, true, sTex);
+        put("gem", gold, gx, 3.22, pz, 0.14, 0.18, 0.14);
+        // Hanging wrought-iron lantern bracket & warm lantern
+        put("box", iron, gx - sd * 0.36, 2.48, pz, 0.42, 0.045, 0.045);
+        put("column", iron, gx - sd * 0.52, 2.34, pz, 0.02, 0.24, 0.02);
+        put("box", glow, gx - sd * 0.52, 2.14, pz, 0.18, 0.24, 0.18, 0, 0, false);
+        put("pine", iron, gx - sd * 0.52, 2.31, pz, 0.18, 0.12, 0.18, Math.PI / 4);
+        // Decorative planter & roses flanking pillar base
+        put("box", "#5c6c78", gx - sd * 0.12, 0.18, pz + k * 0.58, 0.48, 0.32, 0.46, 0, 0, true, sTex);
+        put("gem", "#1f513e", gx - sd * 0.12, 0.42, pz + k * 0.58, 0.3, 0.22, 0.3);
+        put("gem", "#f06f8c", gx - sd * 0.18, 0.54, pz + k * 0.54, 0.09, 0.09, 0.09, 0, 0, false);
+        put("gem", "#f7bc59", gx - sd * 0.08, 0.52, pz + k * 0.65, 0.08, 0.08, 0.08, 0, 0, false);
       }
-      put("arch", gold, gx, 2.44, -st, 1.52, 1.5, 1.45, (-sd * Math.PI) / 2);
+      put("arch", gold, gx, 2.44, -st, 1.54, 1.52, 1.45, (-sd * Math.PI) / 2);
+      put("arch", iron, gx, 2.44, -st, 1.62, 1.6, 1.45, (-sd * Math.PI) / 2);
       for (const k of [-1, 1]) {
         const door = new T.Group();
         door.position.set(gx, 0.02, -st + k * 1.38);
@@ -457,11 +474,14 @@ export function landscape(scene, samples) {
         doors.push(door);
         const db = batches(door);
         for (let m = 0; m <= 5; m++) {
-          const bh = 2.55 + 0.21 * Math.sin(m * 0.3);
-          db.put("box", gold, 0, bh / 2, -k * m * 0.265, 0.064, bh, 0.046);
+          const bh = 2.52 + 0.21 * Math.sin(m * 0.3);
+          db.put("box", iron, 0, bh / 2, -k * m * 0.265, 0.056, bh, 0.044);
+          db.put("pine", gold, 0, bh + 0.09, -k * m * 0.265, 0.045, 0.14, 0.045);
         }
-        for (const bh of [0.25, 0.46, 1.55, 2.43])
-          db.put("box", gold, 0, bh, -k * 0.67, 0.06, 0.058, 1.35);
+        for (const bh of [0.22, 0.46, 1.52, 2.4])
+          db.put("box", gold, 0, bh, -k * 0.67, 0.06, 0.055, 1.35);
+        // Ornamental gold medallion at gate center
+        db.put("gem", gold, 0, 1.52, -k * 0.67, 0.13, 0.18, 0.07);
         db.finish();
       }
       const rot = (-sd * Math.PI) / 2,
@@ -473,6 +493,8 @@ export function landscape(scene, samples) {
       }
       put("box", "#463a44", hx - sd * 2.15, 1.28, -st, 0.09, 2.56, 1.49);
       put("pine", "#91a9bd", hx, 3.89, -st, 3.65, 1.9, 4.6, Math.PI / 4);
+      // Gold frame backing for gate photo
+      put("box", gold, gx - sd * 0.12, 3.87, -st, 0.06, 0.88, 1.16);
       plate = signPlate(h.label, 3.4, 0.7);
       plate.position.set(gx - sd * 0.14, 3.05, -st);
       plate.rotation.y = rot;
