@@ -12,35 +12,18 @@ function makeContactShadowTex() {
   grad.addColorStop(1, "rgba(8, 8, 14, 0)");
   g.fillStyle = grad;
   g.fillRect(0, 0, 128, 128);
-  const tex = new T.CanvasTexture(c);
-  return tex;
+  return new T.CanvasTexture(c);
 }
 
-function stripRootMotion(clip) {
-  const cloned = clip.clone();
-  for (const track of cloned.tracks) {
-    // Rocketbox animations move Bip01 or Bip01 Pelvis in X/Z for root motion.
-    // Lock X/Z to frame 0 so walking stays in-place while preserving vertical Y bounce.
-    if (
-      /^(Bip01|Bip01 Pelvis)\.position$/i.test(track.name) &&
-      track.values.length >= 3
-    ) {
-      const x0 = track.values[0];
-      const z0 = track.values[2];
-      for (let i = 0; i < track.values.length; i += 3) {
-        track.values[i] = x0;
-        track.values[i + 2] = z0;
-      }
-    }
-  }
-  return cloned;
-}
-
-function findBone(root, name) {
-  const sanitized = T.PropertyBinding.sanitizeNodeName(name);
+function findBone(root, ...candidates) {
   let found = null;
+  const set = new Set();
+  for (const c of candidates) {
+    set.add(c);
+    set.add(T.PropertyBinding.sanitizeNodeName(c));
+  }
   root.traverse((o) => {
-    if (!found && (o.name === sanitized || o.name === name)) found = o;
+    if (!found && set.has(o.name)) found = o;
   });
   return found;
 }
@@ -58,9 +41,6 @@ const _deltaQ = new T.Quaternion();
 const _goalQ = new T.Quaternion();
 const _worldQ = new T.Quaternion();
 
-/**
- * Aim a bone so its child-pointing axis aligns with `targetWorldDir`, blended by `weight`.
- */
 function aimBone(bone, child, targetWorldDir, weight) {
   if (!bone || !child || weight <= 0.001) return;
   bone.updateWorldMatrix(true, false);
@@ -81,9 +61,6 @@ function aimBone(bone, child, targetWorldDir, weight) {
   bone.quaternion.slerp(_goalQ, T.MathUtils.clamp(weight, 0, 1));
 }
 
-/**
- * Analytical 2-bone IK solver in world space for natural hand-holding.
- */
 function solveTwoBoneIK(upper, fore, hand, targetWorldPos, poleWorldDir, weight) {
   if (!upper || !fore || !hand || weight <= 0.001) return;
   upper.updateWorldMatrix(true, true);
@@ -101,11 +78,9 @@ function solveTwoBoneIK(upper, fore, hand, targetWorldPos, poleWorldDir, weight)
   const d = T.MathUtils.clamp(_dir.length(), minReach, maxReach);
   _dir.normalize();
 
-  // Law of cosines for shoulder angle
   const cosA = T.MathUtils.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
   const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
 
-  // Orthonormal bend plane using pole vector (elbow points backward/outward)
   _pole.copy(poleWorldDir);
   _pole.addScaledVector(_dir, -_pole.dot(_dir));
   if (_pole.lengthSq() < 1e-5) _pole.set(0, 0, -1);
@@ -125,13 +100,69 @@ function solveTwoBoneIK(upper, fore, hand, targetWorldPos, poleWorldDir, weight)
   aimBone(fore, hand, foreDir, weight);
 }
 
-function setMorph(morphMeshes, name, value) {
-  for (const m of morphMeshes) {
-    const idx = m.morphTargetDictionary?.[name];
-    if (idx !== undefined && m.morphTargetInfluences) {
-      m.morphTargetInfluences[idx] = value;
+/**
+ * Smooth out blocky shoulder caps on the prototype shirt/kurti geometry
+ * so the sleeves slope naturally like the character reference.
+ */
+function refineGarmentGeometry(mesh) {
+  const pos = mesh.geometry?.attributes?.position;
+  if (!pos) return;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const ax = Math.abs(x);
+    // Taper protruding deltoid/shoulder corners (y in [1.26, 1.45], |x| > 0.145)
+    if (y > 1.25 && y < 1.46 && ax > 0.145) {
+      const t = T.MathUtils.smoothstep(ax, 0.145, 0.25) * T.MathUtils.smoothstep(y, 1.25, 1.41);
+      pos.setX(i, x * (1 - 0.14 * t));
+      pos.setY(i, y - 0.032 * t);
+      pos.setZ(i, z * (1 - 0.06 * t));
     }
   }
+  pos.needsUpdate = true;
+  mesh.geometry.computeVertexNormals();
+}
+
+/**
+ * Build reference-matched voluminous wavy hair & subtle eyelids on the head bone.
+ */
+function buildHairAndEyelids(isHer) {
+  const g = new T.Group();
+  const hairMat = new T.MeshStandardMaterial({
+    color: "#141115",
+    roughness: 0.64,
+    metalness: 0.04,
+    envMapIntensity: 0.65,
+  });
+  const sphere = new T.SphereGeometry(1, 14, 12);
+  const addEll = (x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0) => {
+    const m = new T.Mesh(sphere, hairMat);
+    m.position.set(x, y, z);
+    m.scale.set(sx, sy, sz);
+    m.rotation.set(rx, ry, rz);
+    m.castShadow = true;
+    g.add(m);
+    return m;
+  };
+
+  if (isHer) {
+    // Lush, long wavy black hair flowing behind her shoulders (clear of forehead/eyes)
+    addEll(0, 0.165, -0.045, 0.116, 0.095, 0.118);
+    addEll(0, 0.03, -0.105, 0.128, 0.175, 0.072, 0.1, 0, 0);
+    addEll(0, -0.15, -0.12, 0.132, 0.195, 0.06, 0.06, 0, 0);
+    addEll(-0.088, -0.02, -0.075, 0.042, 0.17, 0.052, 0.04, 0, -0.06);
+    addEll(0.088, -0.02, -0.075, 0.042, 0.17, 0.052, 0.04, 0, 0.06);
+    addEll(0, -0.26, -0.122, 0.108, 0.13, 0.048, 0.05, 0, 0);
+  } else {
+    // Voluminous tousled black wavy hair on crown & back (clear of forehead/glasses)
+    addEll(0, 0.175, -0.038, 0.114, 0.078, 0.118);
+    addEll(-0.025, 0.192, -0.008, 0.072, 0.044, 0.072, -0.1, 0, 0.15);
+    addEll(0.028, 0.19, -0.01, 0.068, 0.042, 0.068, -0.08, 0, -0.12);
+    addEll(0, 0.08, -0.098, 0.102, 0.092, 0.052);
+  }
+
+  return g;
 }
 
 function buildRingBox() {
@@ -172,25 +203,6 @@ function buildRingBox() {
   return { ringBox, ringBoxLight };
 }
 
-function buildWinterScarf() {
-  const g = new T.Group();
-  const mat = new T.MeshStandardMaterial({
-    color: "#e6c3ab",
-    roughness: 0.88,
-    metalness: 0.02,
-    envMapIntensity: 0.6,
-  });
-  const collar = new T.Mesh(new T.TorusGeometry(0.085, 0.03, 10, 24), mat);
-  collar.rotation.x = Math.PI / 2;
-  collar.scale.set(1.05, 1.15, 0.85);
-  g.add(collar);
-  const tail = new T.Mesh(new T.BoxGeometry(0.065, 0.24, 0.022), mat);
-  tail.position.set(0.045, -0.12, 0.078);
-  tail.rotation.set(-0.18, 0, -0.12);
-  g.add(tail);
-  return g;
-}
-
 export function makeCouple() {
   // Standardized forward axis for `couple.group` and both `root`s is +Z.
   const group = new T.Group();
@@ -210,8 +222,7 @@ export function makeCouple() {
   ]) {
     const isHer = i === 1;
     const root = new T.Group();
-    // Standing side-by-side facing +Z:
-    // Male (i=0, dir=1) on -X (left), Female (i=1, dir=-1) on +X (right).
+    // Side-by-side facing +Z: Shashi (i=0, dir=1) on -X, Partner (i=1, dir=-1) on +X.
     root.position.x = -dir * 0.34;
     group.add(root);
 
@@ -239,10 +250,9 @@ export function makeCouple() {
       mixer: null,
       idleAction: null,
       walkAction: null,
+      sitAction: null,
       bones: {},
-      morphMeshes: [],
-      nextBlink: 1.6 + i * 1.3,
-      blinkProg: 0,
+      baseY: 0,
       ready: false,
     });
   }
@@ -250,48 +260,59 @@ export function makeCouple() {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
 
-  // Load optimized MIT-licensed Rocketbox GLB human models & motion-captured clips
+  // Shared scale preserves natural height difference between Shashi and Partner
+  const SHARED_SCALE = 1.04;
+
   Promise.all([
-    loader.loadAsync("/models/male.glb"),
-    loader.loadAsync("/models/female.glb"),
-    loader.loadAsync("/models/anims-male.glb"),
-    loader.loadAsync("/models/anims-female.glb"),
+    loader.loadAsync("/models/shashi.glb"),
+    loader.loadAsync("/models/partner.glb"),
   ])
-    .then(([maleGltf, femaleGltf, maleAnims, femaleAnims]) => {
+    .then(([shashiGltf, partnerGltf]) => {
       const configs = [
-        { rig: rigs[0], gltf: maleGltf, anims: maleAnims, targetH: 1.78 },
-        { rig: rigs[1], gltf: femaleGltf, anims: femaleAnims, targetH: 1.66 },
+        { rig: rigs[0], gltf: shashiGltf },
+        { rig: rigs[1], gltf: partnerGltf },
       ];
-      for (const { rig, gltf, anims, targetH } of configs) {
+      for (const { rig, gltf } of configs) {
         const scene = gltf.scene;
+        scene.scale.setScalar(SHARED_SCALE);
+        scene.updateMatrixWorld(true);
         const box = new T.Box3().setFromObject(scene);
-        const size = box.getSize(new T.Vector3());
-        const scale = size.y > 0.1 ? targetH / size.y : 1;
-        scene.scale.setScalar(scale);
-        scene.position.set(0, -box.min.y * scale, 0);
+        rig.baseY = -box.min.y;
+        scene.position.set(0, rig.baseY, 0);
 
         scene.traverse((o) => {
           if (o.isMesh || o.isSkinnedMesh) {
             o.castShadow = true;
             o.receiveShadow = true;
             o.frustumCulled = false;
-            if (o.morphTargetDictionary) rig.morphMeshes.push(o);
+
             const mats = Array.isArray(o.material) ? o.material : [o.material];
             for (const m of mats) {
               if (!m) continue;
-              m.envMapIntensity = 0.72;
-              if (/opacity/i.test(m.name)) {
-                m.alphaTest = 0.35;
-                m.transparent = false;
-                m.depthWrite = true;
-                m.side = T.DoubleSide;
-              } else if (/head/i.test(m.name)) {
-                // Warm natural South Asian skin & rich dark hair balance
-                m.color.set("#dfbaa2");
-                m.roughness = Math.max(0.48, m.roughness ?? 0.58);
+              m.envMapIntensity = 0.65;
+              if (/Teal cotton|Ikat textile/i.test(m.name)) {
+                refineGarmentGeometry(o);
+                m.roughness = 0.82;
+                m.metalness = 0.02;
+              } else if (/skin/i.test(m.name)) {
+                m.color.set(rig.isHer ? "#c48462" : "#ba7c5a");
+                m.roughness = 0.58;
                 m.metalness = 0.0;
-              } else {
-                m.roughness = Math.max(0.58, m.roughness ?? 0.72);
+              } else if (/likeness/i.test(m.name)) {
+                m.roughness = 0.56;
+                m.metalness = 0.0;
+                m.envMapIntensity = 0.52;
+              } else if (/hair highlights/i.test(m.name)) {
+                m.color.set("#1f191d");
+                m.roughness = 0.58;
+              } else if (/hair/i.test(m.name)) {
+                m.color.set("#141115");
+                m.roughness = 0.64;
+                m.metalness = 0.04;
+              } else if (/denim|trousers/i.test(m.name)) {
+                m.roughness = 0.84;
+              } else if (/sneakers|flats|soles/i.test(m.name)) {
+                m.roughness = 0.55;
               }
             }
           }
@@ -300,63 +321,73 @@ export function makeCouple() {
         rig.root.add(scene);
         rig.model = scene;
 
-        // Cache key Bip01 skeleton bones
-        const names = [
-          "Pelvis",
-          "Spine",
-          "Spine1",
-          "Spine2",
-          "Neck",
-          "Head",
-          "L UpperArm",
-          "L Forearm",
-          "L Hand",
-          "R UpperArm",
-          "R Forearm",
-          "R Hand",
-          "L Thigh",
-          "L Calf",
-          "L Foot",
-          "R Thigh",
-          "R Calf",
-          "R Foot",
-        ];
-        for (const n of names) {
-          rig.bones[n] = findBone(scene, `Bip01 ${n}`);
+        // Cache skeleton bones (supporting both dot-separated & Three.js sanitized names)
+        const boneMap = {
+          hips: ["hips"],
+          spine: ["spine"],
+          chest: ["chest"],
+          neck: ["neck"],
+          head: ["head"],
+          "L UpperArm": ["upper_arm.L", "Bip01 L UpperArm"],
+          "L Forearm": ["forearm.L", "Bip01 L Forearm"],
+          "L Hand": ["hand.L", "Bip01 L Hand"],
+          "R UpperArm": ["upper_arm.R", "Bip01 R UpperArm"],
+          "R Forearm": ["forearm.R", "Bip01 R Forearm"],
+          "R Hand": ["hand.R", "Bip01 R Hand"],
+          "L Thigh": ["thigh.L", "Bip01 L Thigh"],
+          "L Calf": ["shin.L", "Bip01 L Calf"],
+          "L Foot": ["foot.L", "Bip01 L Foot"],
+          "R Thigh": ["thigh.R", "Bip01 R Thigh"],
+          "R Calf": ["shin.R", "Bip01 R Calf"],
+          "R Foot": ["foot.R", "Bip01 R Foot"],
+        };
+        for (const [key, candidates] of Object.entries(boneMap)) {
+          rig.bones[key] = findBone(scene, ...candidates);
         }
 
-        // Attach glowing ring box to male's inner (left) hand
+        // Add reference-matched voluminous black hair attached to head bone
+        if (rig.bones.head) {
+          const extraHair = buildHairAndEyelids(rig.isHer);
+          rig.bones.head.add(extraHair);
+        }
+
+        // Attach glowing ring box to Shashi's inner (left) hand
         if (!rig.isHer && rig.ringBox && rig.bones["L Hand"]) {
           rig.bones["L Hand"].add(rig.ringBox);
-          rig.ringBox.position.set(0.06, 0, 0.04);
+          rig.ringBox.position.set(0, 0.06, 0.05);
           rig.ringBox.rotation.set(0, 0, 0);
         }
 
-        // Setup AnimationMixer with in-place stripped walk & idle clips
+        // Setup AnimationMixer with crossfaded idle & hold_hands_walk clips
         const mixer = new T.AnimationMixer(scene);
         rig.mixer = mixer;
         const idleClip =
-          anims.animations.find((a) => a.name === "idle") || anims.animations[0];
-        const walkClipRaw =
-          anims.animations.find((a) => a.name === "stroll") ||
-          anims.animations.find((a) => a.name === "walk") ||
-          anims.animations[0];
+          gltf.animations.find((a) => a.name === "idle") || gltf.animations[0];
+        const walkClip =
+          gltf.animations.find((a) => a.name === "hold_hands_walk") ||
+          gltf.animations.find((a) => a.name === "walk") ||
+          gltf.animations[0];
+        const sitClip = gltf.animations.find((a) => a.name === "sit");
 
         if (idleClip) {
           rig.idleAction = mixer.clipAction(idleClip);
           rig.idleAction.play();
         }
-        if (walkClipRaw) {
-          const walkClip = stripRootMotion(walkClipRaw);
+        if (walkClip) {
           rig.walkAction = mixer.clipAction(walkClip);
           rig.walkAction.setEffectiveWeight(0);
           rig.walkAction.play();
+        }
+        if (sitClip) {
+          rig.sitAction = mixer.clipAction(sitClip);
+          rig.sitAction.setEffectiveWeight(0);
+          rig.sitAction.play();
         }
         rig.ready = true;
       }
     })
     .catch((err) => {
-      console.warn("Could not load GLB characters:", err);
+      console.warn("Could not load personalized GLB characters:", err);
     });
 
   let propAmt = 0;
@@ -373,32 +404,35 @@ export function makeCouple() {
     update(t, walk, dt, pose = "walk", accepted = false) {
       const targetProp = pose === "proposal" ? 1 : 0;
       const targetKiss = pose === "kiss" ? 1 : 0;
-      propAmt = T.MathUtils.lerp(propAmt, targetProp, 1 - Math.exp(-dt * 2.8));
+      propAmt = pose === "kiss" ? 0 : T.MathUtils.lerp(propAmt, targetProp, 1 - Math.exp(-dt * 2.8));
       kissAmt = T.MathUtils.lerp(kissAmt, targetKiss, 1 - Math.exp(-dt * 2.2));
       const poseBlend = Math.max(propAmt, kissAmt);
       const walkWeight = poseBlend > 0.25 ? 0 : walk;
 
-      // 1. Update positions, root orientations (+Z forward), and AnimationMixers
       for (let idx = 0; idx < rigs.length; idx++) {
         const r = rigs[idx];
 
         if (pose === "proposal") {
           if (idx === 0) {
-            // Male on left (-X), rotates +PI/2 so his +Z forward faces +X (toward her)
-            r.root.position.x = T.MathUtils.lerp(r.root.position.x, -0.58, 1 - Math.exp(-dt * 4));
+            r.root.position.x = T.MathUtils.lerp(r.root.position.x, -0.56, 1 - Math.exp(-dt * 4));
             r.root.position.z = T.MathUtils.lerp(r.root.position.z, 0.06, 1 - Math.exp(-dt * 4));
             r.root.rotation.y = T.MathUtils.lerp(r.root.rotation.y, Math.PI / 2, 1 - Math.exp(-dt * 5));
-            if (r.model) r.model.position.y = T.MathUtils.lerp(r.model.position.y, -0.44 * propAmt, 1 - Math.exp(-dt * 6));
+            if (r.model) {
+              r.model.position.y = T.MathUtils.lerp(
+                r.model.position.y,
+                r.baseY - 0.36 * propAmt,
+                1 - Math.exp(-dt * 6),
+              );
+            }
           } else {
-            // Female on right (+X), rotates -PI/2 so her +Z forward faces -X (toward him)
             const targetX = accepted ? 0.42 : 0.48;
             r.root.position.x = T.MathUtils.lerp(r.root.position.x, targetX, 1 - Math.exp(-dt * 3));
             r.root.position.z = T.MathUtils.lerp(r.root.position.z, 0.06, 1 - Math.exp(-dt * 3));
             r.root.rotation.y = T.MathUtils.lerp(r.root.rotation.y, -Math.PI / 2, 1 - Math.exp(-dt * 5));
-            if (r.model) r.model.position.y = T.MathUtils.lerp(r.model.position.y, 0, 1 - Math.exp(-dt * 6));
+            if (r.model) r.model.position.y = T.MathUtils.lerp(r.model.position.y, r.baseY, 1 - Math.exp(-dt * 6));
           }
         } else if (pose === "kiss") {
-          const sep = T.MathUtils.lerp(0.36, 0.17, kissAmt);
+          const sep = T.MathUtils.lerp(0.34, 0.14, kissAmt);
           r.root.position.x = T.MathUtils.lerp(r.root.position.x, -r.dir * sep, 1 - Math.exp(-dt * 3));
           r.root.position.z = T.MathUtils.lerp(r.root.position.z, 0, 1 - Math.exp(-dt * 3));
           r.root.rotation.y = T.MathUtils.lerp(
@@ -406,13 +440,12 @@ export function makeCouple() {
             idx === 0 ? Math.PI / 2 : -Math.PI / 2,
             1 - Math.exp(-dt * 4),
           );
-          if (r.model) r.model.position.y = T.MathUtils.lerp(r.model.position.y, 0, 1 - Math.exp(-dt * 6));
+          if (r.model) r.model.position.y = T.MathUtils.lerp(r.model.position.y, r.baseY, 1 - Math.exp(-dt * 6));
         } else {
-          // Side-by-side walking/idling facing +Z
           r.root.position.x = T.MathUtils.lerp(r.root.position.x, -r.dir * 0.34, 1 - Math.exp(-dt * 5));
           r.root.position.z = T.MathUtils.lerp(r.root.position.z, 0, 1 - Math.exp(-dt * 5));
           r.root.rotation.y = T.MathUtils.lerp(r.root.rotation.y, 0, 1 - Math.exp(-dt * 6));
-          if (r.model) r.model.position.y = T.MathUtils.lerp(r.model.position.y, 0, 1 - Math.exp(-dt * 6));
+          if (r.model) r.model.position.y = T.MathUtils.lerp(r.model.position.y, r.baseY, 1 - Math.exp(-dt * 6));
         }
 
         if (r.ringBox) {
@@ -426,60 +459,30 @@ export function makeCouple() {
           if (r.idleAction) r.idleAction.setEffectiveWeight(1 - walkWeight);
           if (r.walkAction) {
             r.walkAction.setEffectiveWeight(walkWeight);
-            // Match stride playback speed to actual movement speed to eliminate foot sliding
-            r.walkAction.timeScale = 0.85 + walkWeight * 0.6;
+            r.walkAction.timeScale = 0.9 + walkWeight * 0.5;
           }
           r.mixer.update(dt);
         }
-
-        // Natural blinking & facial expressions via ARKit morph targets
-        if (t > r.nextBlink) {
-          r.blinkProg += dt * 8.0;
-          if (r.blinkProg >= Math.PI) {
-            r.blinkProg = 0;
-            r.nextBlink = t + 2.6 + Math.random() * 2.5;
-          }
-        }
-        const blinkVal =
-          pose === "kiss" && kissAmt > 0.45
-            ? Math.min(1, kissAmt * 1.1)
-            : r.blinkProg > 0
-              ? Math.sin(r.blinkProg)
-              : 0;
-        const smileVal =
-          pose === "proposal"
-            ? accepted
-              ? 0.82
-              : 0.55
-            : pose === "kiss"
-              ? 0.45
-              : 0.25;
-
-        if (r.morphMeshes.length) {
-          setMorph(r.morphMeshes, "AK_09_EyeBlinkLeft", blinkVal);
-          setMorph(r.morphMeshes, "AK_10_EyeBlinkRight", blinkVal);
-          setMorph(r.morphMeshes, "AK_44_MouthSmileLeft", smileVal);
-          setMorph(r.morphMeshes, "AK_45_MouthSmileRight", smileVal);
-          setMorph(r.morphMeshes, "AK_19_EyeSquintLeft", smileVal * 0.35);
-          setMorph(r.morphMeshes, "AK_20_EyeSquintRight", smileVal * 0.35);
-          const surprise = pose === "proposal" && idx === 1 ? propAmt * 0.35 : 0;
-          setMorph(r.morphMeshes, "AK_03_BrowInnerUp", surprise);
-        }
       }
 
-      // 2. Post-mixer skeletal IK & romantic pose overrides
       const male = rigs[0];
       const female = rigs[1];
       if (!male.ready || !female.ready) return;
 
-      // Subtle affectionate head glance toward each other when idle
-      if (pose === "walk" && walk < 0.15) {
-        const glance = (1 - walk / 0.15) * 0.16 * Math.max(0, Math.sin(t * 0.45));
-        if (male.bones["Head"]) male.bones["Head"].rotation.y -= glance;
-        if (female.bones["Head"]) female.bones["Head"].rotation.y += glance;
+      // Synchronize walking gait phase between Shashi and Partner
+      if (male.walkAction && female.walkAction && walkWeight > 0.05) {
+        const dur = female.walkAction.getClip().duration || 1;
+        female.walkAction.time = male.walkAction.time % dur;
       }
 
-      // Hand-holding 2-bone IK during walking & idling
+      // Subtle affectionate head glance & breathing when idle
+      if (pose === "walk" && walk < 0.15) {
+        const glance = (1 - walk / 0.15) * 0.14 * Math.max(0, Math.sin(t * 0.45));
+        if (male.bones.head) male.bones.head.rotation.y -= glance;
+        if (female.bones.head) female.bones.head.rotation.y += glance;
+      }
+
+      // Synchronized two-avatar hand-holding IK during idle & walk
       const handHoldWeight = Math.max(0, 1 - poseBlend * 1.4);
       if (
         handHoldWeight > 0.02 &&
@@ -490,12 +493,10 @@ export function makeCouple() {
         male.bones["L UpperArm"].getWorldPosition(_shL);
         female.bones["R UpperArm"].getWorldPosition(_shR);
         _handTarget.addVectors(_shL, _shR).multiplyScalar(0.5);
-        _handTarget.y = group.position.y + 0.91 + Math.sin(t * 7.6) * 0.012 * walk;
-        // Slight forward lead in couple.group +Z direction
+        _handTarget.y = group.position.y + 0.88 + Math.sin(t * 7.0) * 0.014 * walk;
         _aimVec.set(0, 0, 0.09).applyQuaternion(group.quaternion);
         _handTarget.add(_aimVec);
 
-        // Pole vector slightly backward (-Z in couple space) and down so elbows bend naturally
         _poleVec.set(0, -0.35, -1).applyQuaternion(group.quaternion).normalize();
         solveTwoBoneIK(
           male.bones["L UpperArm"],
@@ -515,25 +516,22 @@ export function makeCouple() {
         );
       }
 
-      // Proposal pose (Kanpur Metro)
+      // Kanpur Metro Proposal pose
       if (propAmt > 0.02) {
         const u = propAmt;
         group.updateWorldMatrix(true, true);
-        // Male kneeling: left thigh forward (+X in couple space), calf down; right thigh back (-X), calf back
         const fwd = new T.Vector3(1, 0, 0).applyQuaternion(group.quaternion);
         const up = new T.Vector3(0, 1, 0).applyQuaternion(group.quaternion);
         const side = new T.Vector3(0, 0, 1).applyQuaternion(group.quaternion);
 
-        // Male kneeling legs
         aimBone(male.bones["L Thigh"], male.bones["L Calf"], fwd.clone().multiplyScalar(0.9).addScaledVector(up, -0.25), u);
         aimBone(male.bones["L Calf"], male.bones["L Foot"], up.clone().multiplyScalar(-1), u);
         aimBone(male.bones["R Thigh"], male.bones["R Calf"], fwd.clone().multiplyScalar(-0.45).addScaledVector(up, -0.88), u);
         aimBone(male.bones["R Calf"], male.bones["R Foot"], fwd.clone().multiplyScalar(-0.92).addScaledVector(up, -0.35), u);
 
-        // Male holds glowing ring box up toward her
         const ringGoal = female.root
           .getWorldPosition(new T.Vector3())
-          .addScaledVector(up, 1.08)
+          .addScaledVector(up, 1.06)
           .addScaledVector(fwd, -0.45);
         _poleVec.copy(up).multiplyScalar(-1);
         solveTwoBoneIK(
@@ -544,13 +542,11 @@ export function makeCouple() {
           _poleVec,
           u,
         );
-        // Male looks up at her
-        if (male.bones["Head"]) male.bones["Head"].rotation.x -= 0.25 * u;
+        if (male.bones.head) male.bones.head.rotation.x -= 0.24 * u;
 
-        // Female reacts with hands near her heart/mouth
         const fHeart = female.root
           .getWorldPosition(new T.Vector3())
-          .addScaledVector(up, 1.32)
+          .addScaledVector(up, 1.28)
           .addScaledVector(fwd, -0.18);
         _poleVec.copy(fwd).multiplyScalar(-0.4).addScaledVector(up, -0.9);
         solveTwoBoneIK(
@@ -569,10 +565,10 @@ export function makeCouple() {
           _poleVec,
           u,
         );
-        if (female.bones["Head"]) female.bones["Head"].rotation.x += 0.18 * u;
+        if (female.bones.head) female.bones.head.rotation.x += 0.16 * u;
       }
 
-      // Kiss pose (Lift Moment)
+      // Lift Moment Kiss pose
       if (kissAmt > 0.02) {
         const u = kissAmt;
         group.updateWorldMatrix(true, true);
@@ -583,13 +579,12 @@ export function makeCouple() {
         const herPos = female.root.getWorldPosition(new T.Vector3());
         const hisPos = male.root.getWorldPosition(new T.Vector3());
 
-        // His arms gently around her waist (L is on -side, R is on +side when facing +X)
         _poleVec.copy(toHer).multiplyScalar(-0.4).addScaledVector(up, -0.5);
         solveTwoBoneIK(
           male.bones["L UpperArm"],
           male.bones["L Forearm"],
           male.bones["L Hand"],
-          herPos.clone().addScaledVector(up, 0.98).addScaledVector(side, -0.18),
+          herPos.clone().addScaledVector(up, 0.96).addScaledVector(side, -0.18),
           _poleVec.clone().addScaledVector(side, -0.7),
           u,
         );
@@ -597,18 +592,17 @@ export function makeCouple() {
           male.bones["R UpperArm"],
           male.bones["R Forearm"],
           male.bones["R Hand"],
-          herPos.clone().addScaledVector(up, 0.98).addScaledVector(side, 0.18),
+          herPos.clone().addScaledVector(up, 0.96).addScaledVector(side, 0.18),
           _poleVec.clone().addScaledVector(side, 0.7),
           u,
         );
 
-        // Her left hand gently on his cheek (+side), right arm on his shoulder (-side)
         _poleVec.copy(toHer).multiplyScalar(0.4).addScaledVector(up, -0.5);
         solveTwoBoneIK(
           female.bones["L UpperArm"],
           female.bones["L Forearm"],
           female.bones["L Hand"],
-          hisPos.clone().addScaledVector(up, 1.48).addScaledVector(side, 0.08),
+          hisPos.clone().addScaledVector(up, 1.44).addScaledVector(side, 0.08),
           _poleVec.clone().addScaledVector(side, 0.6),
           u,
         );
@@ -616,18 +610,18 @@ export function makeCouple() {
           female.bones["R UpperArm"],
           female.bones["R Forearm"],
           female.bones["R Hand"],
-          hisPos.clone().addScaledVector(up, 1.28).addScaledVector(side, -0.16),
+          hisPos.clone().addScaledVector(up, 1.24).addScaledVector(side, -0.16),
           _poleVec.clone().addScaledVector(side, -0.6),
           u,
         );
 
-        if (male.bones["Head"]) {
-          male.bones["Head"].rotation.x += 0.1 * u;
-          male.bones["Head"].rotation.z += 0.12 * u;
+        if (male.bones.head) {
+          male.bones.head.rotation.x += 0.1 * u;
+          male.bones.head.rotation.z += 0.12 * u;
         }
-        if (female.bones["Head"]) {
-          female.bones["Head"].rotation.x -= 0.12 * u;
-          female.bones["Head"].rotation.z -= 0.12 * u;
+        if (female.bones.head) {
+          female.bones.head.rotation.x -= 0.12 * u;
+          female.bones.head.rotation.z -= 0.12 * u;
         }
       }
     },
