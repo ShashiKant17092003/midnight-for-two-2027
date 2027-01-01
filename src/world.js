@@ -446,7 +446,7 @@ export function world(canvas, hooks) {
     land.update(s);
     land.open(hi, 0);
     couplePos.set(roadX(0), 0.069, 0);
-    couple.group.rotation.y = 0;
+    couple.group.rotation.y = Math.PI;
     camera.position.set(couplePos.x, 2.52, 5.4);
     lookTarget.set(roadX(3), 1.55, -3);
     camera.lookAt(lookTarget);
@@ -492,6 +492,7 @@ export function world(canvas, hooks) {
       proposalTime = 0;
       land.update(s);
       couplePos.set(roadX(s) + off, 0.18, -s);
+      couple.group.rotation.y = Math.PI;
       camera.position.set(couplePos.x + 1.2, 2.15, couplePos.z + 4.3);
       lookTarget.set(couplePos.x, 1.15, couplePos.z);
       emitStage(true);
@@ -514,6 +515,7 @@ export function world(canvas, hooks) {
     land.open(hi, 0);
     state = "junction";
     couplePos.set(roadX(s), 0.069, -s);
+    couple.group.rotation.y = Math.PI;
     camera.position.set(couplePos.x, 2.55, couplePos.z + 5.4);
     lookTarget.set(roadX(s + 3), 1.55, couplePos.z - 3);
     emitStage(true);
@@ -731,7 +733,9 @@ export function world(canvas, hooks) {
     if (state !== "memories" && state !== "lift") {
       if (state === "turn" || state === "passing") {
         animT += dt;
-        const isTurn = state === "turn",
+        const prevX = roadX(s) + off,
+          prevZ = -s,
+          isTurn = state === "turn",
           u = Math.min(1, animT / (isTurn ? 1.15 : 2.35)),
           eased = u * u * (3 - 2 * u);
         s = T.MathUtils.lerp(fromS, station(hi), eased);
@@ -740,6 +744,16 @@ export function world(canvas, hooks) {
           side(hi) * (isTurn ? 5.65 : 11.1),
           eased,
         );
+        const moveDx = roadX(s) + off - prevX,
+          moveDz = -s - prevZ;
+        if (Math.hypot(moveDx, moveDz) > 0.0015) {
+          const targetYaw = Math.atan2(moveDx, moveDz),
+            diff = Math.atan2(
+              Math.sin(targetYaw - couple.group.rotation.y),
+              Math.cos(targetYaw - couple.group.rotation.y),
+            );
+          couple.group.rotation.y += diff * (1 - Math.exp(-dt * 12));
+        }
         walkAmt = 1;
         land.open(hi, isTurn ? 0 : T.MathUtils.smoothstep(u, 0, 0.52));
         if (!isTurn && u > 0.7) hooks.fade((u - 0.7) / 0.3);
@@ -760,7 +774,7 @@ export function world(canvas, hooks) {
             stars.obj.visible = false;
             scene.fog.density = 0;
             couplePos.set(0, 0.04, 0);
-            couple.group.rotation.y = Math.PI;
+            couple.group.rotation.y = 0;
             camera.position.set(0, 2.07, 3.65);
             lookTarget.set(0, 2.1, -4);
             emitStage(true);
@@ -814,10 +828,10 @@ export function world(canvas, hooks) {
           inMetro ? -2.6 : inJunction && sd < 0 ? -5.95 : -1.65,
           inMetro ? 4.2 : inJunction && sd > 0 ? 5.95 : 1.65,
         );
-        walkAmt = Math.min(
-          1,
-          Math.hypot(s - prevS, off - prevOff) / Math.max(0.001, 4 * dt),
-        );
+        const worldDx = roadX(s) + off - (roadX(prevS) + prevOff),
+          worldDz = prevS - s,
+          movedDist = Math.hypot(worldDx, worldDz);
+        walkAmt = Math.min(1, movedDist / Math.max(0.001, 4 * dt));
         state = inMetro
           ? "metro"
           : inJunction
@@ -826,12 +840,13 @@ export function world(canvas, hooks) {
               : "junction"
             : "walk";
         emitStage();
-        if (walkAmt > 0.03) {
-          const dx = roadX(s) - roadX(prevS) + off - prevOff,
-            yaw = Math.atan2(-dx, s - prevS),
-            diff = yaw - couple.group.rotation.y;
-          couple.group.rotation.y +=
-            Math.atan2(Math.sin(diff), Math.cos(diff)) * (1 - Math.exp(-dt * 10));
+        if (walkAmt > 0.03 && movedDist > 0.0015) {
+          const targetYaw = Math.atan2(worldDx, worldDz),
+            diff = Math.atan2(
+              Math.sin(targetYaw - couple.group.rotation.y),
+              Math.cos(targetYaw - couple.group.rotation.y),
+            );
+          couple.group.rotation.y += diff * (1 - Math.exp(-dt * 10));
         }
       }
       if (state !== "memories" && state !== "lift") {
@@ -844,8 +859,6 @@ export function world(canvas, hooks) {
             (sd * Math.PI) / 2,
             turnBlend,
           );
-        if (state === "turn" || state === "passing")
-          couple.group.rotation.y = -yaw;
         const proposingNow = state === "metro" && walkAmt < 0.05;
         if (proposingNow) proposalTime += dt;
         else proposalTime = 0;
@@ -933,8 +946,46 @@ export function world(canvas, hooks) {
         );
       }
     }
-    if (state === "memories")
+    if (state === "memories") {
+      if (!house.ringMode) {
+        const ix =
+            stick.x +
+            Number(keys.has("KeyD") || keys.has("ArrowRight")) -
+            Number(keys.has("KeyA") || keys.has("ArrowLeft")),
+          iy =
+            stick.y +
+            Number(keys.has("KeyS") || keys.has("ArrowDown")) -
+            Number(keys.has("KeyW") || keys.has("ArrowUp"));
+        if (Math.hypot(ix, iy) > 0.02) {
+          tmp.subVectors(lookTarget, camera.position);
+          tmp.y = 0;
+          if (tmp.lengthSq() < 1e-5) tmp.set(0, 0, -1);
+          tmp.normalize();
+          const cfx = tmp.x,
+            cfz = tmp.z,
+            step = (2.8 * dt) / Math.max(1, Math.hypot(ix, iy)),
+            mx = (cfx * -iy - cfz * ix) * step,
+            mz = (cfz * -iy + cfx * ix) * step,
+            prevX = couplePos.x,
+            prevZ = couplePos.z;
+          couplePos.x = T.MathUtils.clamp(couplePos.x + mx, -2.75, 2.75);
+          couplePos.z = T.MathUtils.clamp(couplePos.z + mz, -2.75, 2.75);
+          const dx = couplePos.x - prevX,
+            dz = couplePos.z - prevZ,
+            moved = Math.hypot(dx, dz);
+          walkAmt = Math.min(1, moved / Math.max(0.001, 2.8 * dt));
+          if (walkAmt > 0.03 && moved > 0.001) {
+            const targetYaw = Math.atan2(dx, dz),
+              diff = Math.atan2(
+                Math.sin(targetYaw - couple.group.rotation.y),
+                Math.cos(targetYaw - couple.group.rotation.y),
+              );
+            couple.group.rotation.y += diff * (1 - Math.exp(-dt * 10));
+          }
+        }
+      }
       house.view(elapsed, camera, lookTarget, dt, portrait(), reduced, houseOrbit);
+    }
     if (state === "lift")
       lift.view(elapsed, camera, lookTarget, dt, portrait(), liftOrbit, reduced);
     camera.lookAt(lookTarget);
@@ -952,8 +1003,11 @@ export function world(canvas, hooks) {
           ? "proposal"
           : "walk";
     if (couplePose === "proposal") {
-      couple.group.rotation.y +=
-        (0 - couple.group.rotation.y) * (1 - Math.exp(-dt * 5));
+      const diff = Math.atan2(
+        Math.sin(-couple.group.rotation.y),
+        Math.cos(-couple.group.rotation.y),
+      );
+      couple.group.rotation.y += diff * (1 - Math.exp(-dt * 5));
     }
     couple.update(elapsed, walkBlend, dt, couplePose, proposalAccepted);
     metro.update(elapsed, dt, state === "metro", reduced, couplePos);
